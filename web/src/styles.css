@@ -216,7 +216,20 @@ a.path:hover strong { text-decoration: underline; text-decoration-thickness: 2px
 }
 .show-reactions span { position: absolute; bottom: 5vmin; margin-right: 4vmin; font-size: 4.5vmin; animation: drift 4.6s ease-out both; }
 @keyframes drift { from { opacity: 0; transform: translateY(3vmin); } 15% { opacity: 0.9; } 70% { opacity: 0.9; } to { opacity: 0; transform: translateY(-14vmin); } }
-.show-controls { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem; padding: 3rem 1rem max(1.2rem, env(safe-area-inset-bottom)); background: linear-gradient(#17120f00, #17120fe6 45%); opacity: 0; transition: opacity 0.4s; }
+.show-controls { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; padding: 2rem 0.6rem max(0.7rem, env(safe-area-inset-bottom)); background: linear-gradient(#17120f00, #17120fe6 45%); opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+.show-playback, .show-photo-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.4rem; max-width: 100%; }
+.show-photo-actions { background: #17120fdb; border-radius: 1.3rem; padding: 0.35rem; }
+.show-controls .show-action-status { min-height: 1em; font-size: 0.85rem; flex-basis: 100%; text-align: center; }
+.show-controls.show-touch { opacity: 1; background: none; }
+.show-touch .show-playback { visibility: hidden; }
+.show-awake .show-touch .show-playback { visibility: visible; pointer-events: auto; }
+.show-touch .show-photo-actions { pointer-events: auto; }
+.show-awake .show-controls { opacity: 1; pointer-events: auto; }
+.show-controls .show-photo-actions button { min-height: 2.75rem; padding-inline: 0.65rem; font-size: 0.95rem; }
+.show-controls .show-photo-actions button[aria-pressed='true'] { border-color: #efbc85; background: #f1dfc8; color: #211b17; }
+.show-controls .show-photo-actions button:disabled { opacity: 0.65; }
+@media (max-width: 420px) { .show-controls .show-photo-actions button { padding-inline: 0.5rem; font-size: 0.85rem; } }
+
 .show-awake .show-controls { opacity: 1; }
 .show-controls button { min-height: 2.75rem; padding: 0.4rem 1rem; border: 1px solid var(--on-night-soft); border-radius: 2rem; background: #17120fb8; color: inherit; font-size: 1rem; }
 .show-controls [aria-pressed='true'] { background: var(--on-night); color: var(--ink); }
