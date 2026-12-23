@@ -277,6 +277,8 @@ export function createLocalAdapter(): DataAdapter {
         else delete s.decisions[photoId];
       }),
 
+    recordVisit: async () => {},
+    analytics: async () => null,
     adminSession: async () => true,
     adminSettings: () => read(settingsOf),
     adminItems: () =>
