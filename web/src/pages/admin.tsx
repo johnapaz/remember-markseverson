@@ -2,13 +2,13 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { data } from '../data/index.ts';
 import { DataError, explain, type AdminItem, type NowShowing, type RemovalRequest, type Settings, type SettingsPatch } from '../data/types.ts';
-import { useTitle } from '../lib/hooks.ts';
+import { useTitle, useLoad } from '../lib/hooks.ts';
 import { musicService, safeUrl } from '../lib/links.ts';
 import { Link } from '../lib/router.tsx';
 import { LocalNotice, Problem } from '../ui/shell.tsx';
 import { describe } from '../ui/viewer.tsx';
 
-const TABS = ['On screen', 'Removal requests', 'Contributions', 'Music', 'Settings'] as const;
+const TABS = ['On screen', 'Removal requests', 'Contributions', 'Music', 'Analytics', 'Settings'] as const;
 type Tab = (typeof TABS)[number];
 const FILTERS = ['Everything', 'Waiting for approval', 'From guests', 'Written', 'Favorites', 'Taken down', 'Set aside by reviewers'] as const;
 
@@ -248,8 +248,44 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
         </section>
       )}
 
+      {tab === 'Analytics' && <AnalyticsPanel />}
       {tab === 'Settings' && <SettingsForm settings={settings} save={save} />}
     </main>
+  );
+}
+
+function AnalyticsPanel() {
+  const stats = useLoad(() => data().analytics());
+  useEffect(() => {
+    const t = setInterval(stats.reload, 15000);
+    return () => clearInterval(t);
+  }, []);
+  const a = stats.value;
+  const names: Record<string, string> = { '/': 'Home', '/memories': 'Memories', '/guestbook': 'Guest book', '/share': 'Share', '/music': 'Music', '/slideshow': 'Slideshow' };
+  return (
+    <section>
+      <div class="row"><h2>Analytics</h2><button type="button" class="button quiet" onClick={stats.reload}>Refresh</button></div>
+      <p class="note">Anonymous browser counts, not named people. Eastern time. Page views start when tracking was enabled; engagement totals include existing activity.</p>
+      {data().local && <p class="note">Visit analytics are available on the live site.</p>}
+      {stats.error && <Problem message={stats.error} retry={stats.reload} />}
+      {!a && !stats.error && !data().local && <p role="status">Loading analytics…</p>}
+      {a && <>
+        <div class="analytics-grid">
+          {[
+            ['Browsers today', a.today.browsers], ['Page views today', a.today.pageviews], ['Page views (30 days)', a.pageviews],
+            ['Guest book messages', a.engagement.guestbook_entries], ['Photos shared', a.engagement.guest_photos],
+            ['Song suggestions', a.engagement.song_suggestions], ['Hearts', a.engagement.hearts], ['Tears', a.engagement.tears],
+            ['Open removal requests', a.engagement.removal_requests],
+          ].map(([label, count]) => <div class="analytics-stat" key={label}><strong>{Number(count).toLocaleString()}</strong><span>{label}</span></div>)}
+        </div>
+        <div class="analytics-tables">
+          <section><h3>Page views</h3>{!a.pages.length && <p class="note">No visits recorded yet.</p>}
+            <table><thead><tr><th>Page</th><th>Views</th></tr></thead><tbody>{a.pages.map(p => <tr key={p.page}><td>{names[p.page] ?? p.page}</td><td>{p.pageviews}</td></tr>)}</tbody></table>
+          </section>
+          <section><h3>Daily activity</h3><table><thead><tr><th>Date</th><th>Browsers</th><th>Views</th></tr></thead><tbody>{a.daily.map(d => <tr key={d.day}><td>{d.day}</td><td>{d.browsers}</td><td>{d.pageviews}</td></tr>)}</tbody></table></section>
+        </div>
+      </>}
+    </section>
   );
 }
 
