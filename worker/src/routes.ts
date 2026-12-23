@@ -674,16 +674,19 @@ route('POST', '/api/v1/admin/emergency-stop', async (ctx) => {
   const admin = await requireAdmin(ctx);
   const b = await readJson(ctx.req);
   const patch = { contributions_open: false, auto_publish: false, reactions_open: false, songs_open: false };
-  const stmts = [...settingStatements(ctx.env, patch, admin.actor, ctx.now), auditStmt(ctx.env, admin.actor, 'emergency_stop', null, b, ctx.now)];
+  const db = ctx.env.DB;
+  // Pause first, in its own transaction, so guest activity stops even if anything after this fails.
+  await db.batch([...settingStatements(ctx.env, patch, admin.actor, ctx.now), auditStmt(ctx.env, admin.actor, 'emergency_stop', null, b, ctx.now)]);
   let hidden: string[] = [];
   if (b.hide_live === true) {
-    const live = await ctx.env.DB.prepare("SELECT id FROM contributions WHERE status = 'live' AND live_until > ?").bind(ctx.now).all<{ id: string }>();
-    hidden = live.results.map((r) => r.id);
-    for (const id of hidden) {
-      stmts.push(ctx.env.DB.prepare("UPDATE contributions SET status = 'hidden', updated_at = ? WHERE id = ?").bind(ctx.now, id), changeStmt(ctx.env, id, ctx.now));
-    }
+    // Set-based: a fixed number of queries however many contributions are in the live lane.
+    const res = await db.batch([
+      db.prepare("SELECT id FROM contributions WHERE status = 'live' AND live_until > ?1").bind(ctx.now),
+      db.prepare("INSERT INTO slide_changes (slide_id, at) SELECT id, ?2 FROM contributions WHERE status = 'live' AND live_until > ?1").bind(ctx.now, ctx.now),
+      db.prepare("UPDATE contributions SET status = 'hidden', updated_at = ?2 WHERE status = 'live' AND live_until > ?1").bind(ctx.now, ctx.now),
+    ]);
+    hidden = (res[0].results as { id: string }[]).map((r) => r.id);
   }
-  await ctx.env.DB.batch(stmts);
   return json({ ok: true, settings: patch, hidden });
 });
 

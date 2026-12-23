@@ -183,11 +183,10 @@ export async function eligibleSlides(env: Env, visitorHash: string | null, onlyI
     });
   }
 
-  const contribAssetIds = contribs.filter((c) => c.asset_id).map((c) => c.asset_id!);
+  // One query for all guest photos (fixed query count however many contributions there are).
   const cAssets = new Map<string, AssetRow>();
-  for (let i = 0; i < contribAssetIds.length; i += 90) {
-    const chunk = contribAssetIds.slice(i, i + 90);
-    const r = await env.DB.prepare(`SELECT * FROM assets WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all<AssetRow>();
+  if (contribs.some((c) => c.asset_id)) {
+    const r = await env.DB.prepare(`SELECT * FROM assets WHERE origin = 'guest' AND visibility = 'visible'`).all<AssetRow>();
     for (const row of r.results) cAssets.set(row.id, row);
   }
   for (const c of contribs) {

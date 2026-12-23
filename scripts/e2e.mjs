@@ -402,6 +402,21 @@ void reviewerBId;
   check('hidden or admin-decided photos leave the reviewer queue', !again.includes(leasedC[0]) && !again.includes(leasedC[1]) && again.length === 20, { len: again.length });
   r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() } });
   check('slideshow snapshot within query limit', r.status === 200);
+  await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { site_mode: 'open', event_mode: 'live', contributions_open: true, auto_publish: true, live_priority_seconds: 600 } });
+  let made = 0;
+  for (let i = 0; i < 30; i++) {
+    const g = new FormData();
+    g.append('memory_text', `Synthetic live memory ${i}`);
+    const x = await call('POST', '/api/v1/contributions', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() }, form: g });
+    if (x.status === 201 && x.data.status === 'live') made++;
+  }
+  check('30 live contributions accepted', made === 30, made);
+  r = await call('POST', '/api/v1/admin/emergency-stop', { headers: ADMIN, body: { hide_live: true } });
+  check('emergency stop hides a busy live lane within query limit', r.status === 200 && r.data.hidden.length >= 30, r.status === 200 ? r.data.hidden.length : r.data);
+  r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() } });
+  check('no live-lane contributions remain on the slideshow', !r.data.slides.some((x) => x.live));
+  r = await call('GET', '/api/v1/admin/settings', { headers: ADMIN });
+  check('emergency stop paused guest activity', r.data.contributions_open === false && r.data.reactions_open === false);
   const f = new FormData();
   f.append('file', file('big.jpg', 'image/jpeg'), 'big.jpg');
   r = await call('POST', '/api/v1/admin/media', { headers: ADMIN, form: f });
