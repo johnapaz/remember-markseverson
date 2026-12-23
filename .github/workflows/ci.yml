@@ -1,8 +1,10 @@
 name: CI
 on:
   pull_request:
-    paths: ['web/**', 'service/**', 'worker/**', 'migrations/**', 'scripts/**', 'public/**', 'wrangler.jsonc', 'package*.json', '.github/workflows/**']
-concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+    paths: ['web/**', 'worker/**', 'migrations/**', 'scripts/**', 'public/**', 'wrangler.jsonc', 'package*.json', '.github/workflows/**']
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,10 +17,10 @@ jobs:
       - run: pip install --quiet pillow
       - run: npm run typecheck
       - run: npm run test:unit
-      - name: Test standalone service
-        if: hashFiles('service/test.mjs') != ''
-        working-directory: service
-        run: node test.mjs
+      - name: Verify production deployment guards with read-only mock APIs
+        run: |
+          for mode in ok preview wronghost wrongdb noaccess; do node scripts/provision.test.mjs "$mode" || exit 1; done
+          rm -f wrangler.deploy.jsonc
       - name: Test and build the frontend
         if: hashFiles('web/package-lock.json') != ''
         working-directory: web

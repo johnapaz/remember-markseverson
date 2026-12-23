@@ -1,53 +1,44 @@
 # Platform: backend, infrastructure and deployment
 
-Owner: platform (Claude, backend). Frontend and media-import agents build against [the API contract](../api-contract.md).
+**Canonical production system:** `remember-mark-platform` serves [markseverson.net](https://markseverson.net). The older standalone `remember-markseverson` implementation under `service/` was retired. See [backend audit](backend-audit-2026-12-23.md).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `worker/src/` | Cloudflare Worker (TypeScript, no framework). `index.ts` entry and page gating, `routes.ts` API, `core.ts` auth/settings/rate limits, `slides.ts` slideshow eligibility, `media.ts` file sniffing + metadata stripping, `storage.ts` R2/D1 media adapter |
-| `migrations/` | D1 schema (`0001_init.sql`) |
-| `public/` | Static assets served by the Worker. `_holding.html` is the holding page; the frontend build goes here too |
-| `scripts/` | `provision.mjs` (deploy-time Cloudflare setup), `e2e.mjs` (full-flow test), `seed-dev.mjs`, `make-fixtures.py` (synthetic test images) |
-| `.github/workflows/` | `ci.yml` (PRs: typecheck, unit, local end-to-end), `deploy.yml` (manual production deploy) |
+| `worker/src/` | Cloudflare Worker: API, access controls, settings, slides and media |
+| `web/` | Preact frontend; production assets build into `public/` |
+| `migrations/` | D1 schema |
+| `scripts/` | guarded deploy configuration, local test and fixture utilities |
+| `.github/workflows/` | CI and manual production-only deployment |
 
-## Resources (all named for this project only)
+## Production resources
 
-| Resource | Name | Notes |
-|---|---|---|
-| Worker | `remember-mark-platform` | preview: `platform.markseverson.net`; production (owner's choice): `markseverson.net` + `www` (www redirects); `workers.dev` and preview URLs off |
-| D1 | `remember-mark-platform` | data, settings, audit, server-generated signing key; media fallback store |
-| R2 | `remember-mark-platform-media` | private originals and derivatives; never public. Optional: without R2 the Worker stores media in D1 |
-| Access app | `Remember Mark platform admin (<host>)` | edge login for `<host>/admin*` pages, allow-list from the `ADMIN_EMAILS` secret. `/api/v1/admin*` is verified by the Worker (Access session or `adm_` key) |
+| Resource | Canonical use |
+|---|---|
+| Worker | `remember-mark-platform` |
+| Domain | `markseverson.net`; `platform.markseverson.net` is an existing alias to the same Worker, not a separate environment |
+| D1 database | `remember-mark-platform`; authoritative memorial data and media |
+| R2 | Not enabled for this deployment. Do not change storage without a tested migration. |
+| Access | Existing production admin application, plus the existing alias application's audience where applicable |
 
-Names differ on purpose from the `remember-markseverson` Worker and D1 database that the `codex/service` branch (PR #2) already deployed to `markseverson.net`. The two never share a database, and this workflow refuses to move a hostname that another Worker holds unless the owner passes `take_over_apex=yes`.
+## Giving a person admin access
 
-Free-tier fit: Workers free (100k requests/day), D1 free (5 GB, 5M reads/day, 100k writes/day), R2 free tier (10 GB) if R2 is enabled. Nothing here starts a paid plan.
+1. In Cloudflare Zero Trust, find the existing Access application for `markseverson.net/admin` and its **Memorial administrators** Allow policy. Add the person's exact email address, preserving existing entries.
+2. Update the Worker secret `ADMIN_EMAILS` for `remember-mark-platform` to the complete comma-separated authorized email list, preserving existing administrators. Access and the Worker's verified-JWT allowlist must both permit the person.
+3. If preserving admin access through the alias, update its policy too.
+4. Send the person https://markseverson.net/admin. They authenticate using their own email, not a shared administrator secret.
+5. To revoke access, remove their email from both the policy and Worker secret; revoke active Access sessions where applicable.
+
+For limited media review use the admin console's reviewer invitations instead. Never share an `adm_` automation key as a human login.
 
 ## Deploying
 
-Production deploys run from GitHub Actions (`Deploy to markseverson.net`, manual trigger). One-time setup by the owner:
+The manually triggered **Deploy memorial platform** workflow is production-only. It reads the existing Cloudflare resource bindings, refuses to operate if the canonical domain or D1 binding differs, preserves currently attached aliases and verifies existing Access protection. It does not create or take over infrastructure or overwrite the administrator allowlist.
 
-1. Create a Cloudflare API token (dash → My Profile → API Tokens → Create Token → Custom) with:
-   - Account · Workers Scripts · Edit
-   - Account · D1 · Edit
-   - Account · Workers R2 Storage · Edit
-   - Account · Access: Apps and Policies · Edit
-   - Account · Access: Organizations, Identity Providers, and Groups · Read
-   - Account · Account Settings · Read
-   - Zone (markseverson.net only) · Workers Routes · Edit
-   - Zone (markseverson.net only) · DNS · Edit
-   - Zone (markseverson.net only) · Zone · Read
-2. In the GitHub repo → Settings → Secrets and variables → Actions → New repository secret:
-   - `CLOUDFLARE_API_TOKEN` = the token
-   - `ADMIN_EMAILS` = the email(s) allowed into admin, comma separated
-3. Actions → Deploy memorial platform → Run workflow (branch `duet/platform` until PR #1 merges, then `main`).
-   - `target=preview` (default) deploys to `platform.markseverson.net`, held behind the holding page.
-   - `target=production` plus `take_over_apex=yes` moves `markseverson.net` to this Worker. Only do this once you've chosen this backend over the one on PR #2.
+The workflow requires the existing `CLOUDFLARE_API_TOKEN` repository secret with suitable account read permissions and the permissions to apply D1 migrations and deploy the existing Worker. Configure the Worker and Access policies explicitly outside deployment when administrator membership changes.
 
-The workflow provisions D1/R2/Access idempotently, applies migrations, deploys, sets the admin allow-list as a Worker secret, and smoke-tests the holding page and the admin lock.
-If the domain already has an A/AAAA/CNAME record on `markseverson.net` or `www`, the custom-domain step fails; delete those records (they would be left from the Hover setup) and re-run.
+Use local synthetic data for development and test. A true preview environment would require independent Worker, database, Access policy, and storage; do not point a preview at production.
 
 ## Privacy gates (server enforced)
 

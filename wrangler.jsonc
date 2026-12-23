@@ -7,11 +7,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  // Preview host by default. scripts/provision.mjs rewrites routes for the chosen deploy target.
-  // markseverson.net itself is currently served by another Worker (codex/service, PR #2); the apex is
-  // only taken over when the owner runs the deploy workflow with target=production and take_over_apex=yes.
+  // Only the canonical production deployment is supported. The provision script verifies current bindings and preserves existing aliases.
   "routes": [
-    { "pattern": "platform.markseverson.net", "custom_domain": true }
+    { "pattern": "markseverson.net", "custom_domain": true }
   ],
   "assets": {
     "directory": "./public",
@@ -29,12 +27,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    { "binding": "MEDIA", "bucket_name": "remember-mark-platform-media" }
-  ],
   "vars": {
     "ENVIRONMENT": "production",
-    "PUBLIC_ORIGIN": "https://platform.markseverson.net",
+    "PUBLIC_ORIGIN": "https://markseverson.net",
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": ""
     // ADMIN_EMAILS is a Worker secret (set by the deploy workflow) so it never appears in public logs.
