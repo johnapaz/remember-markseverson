@@ -8,7 +8,7 @@ import {
   requireGuest, requireReviewer, requireVisitor, settingStatements, softLimit, validateSettingsPatch, verifyMediaSig,
 } from './core.ts';
 import { IMAGE_MIMES, VIDEO_MIMES, dimensions, sniff, stripMetadata } from './media.ts';
-import { mediaStore } from './storage.ts';
+import { D1_MAX_FILE, mediaStore } from './storage.ts';
 import { type AssetRow, derivativesFor, eligibleSlides, imageFor, publicSlide, servable, summary, WEB_MIMES } from './slides.ts';
 
 type Handler = (ctx: Ctx) => Promise<Response>;
@@ -204,7 +204,9 @@ async function hideTarget(ctx: Ctx, type: string, id: string, actor: string) {
 interface StoredUpload { assetId: string; stmt: D1PreparedStatement; mime: string; web: boolean }
 
 async function storeUpload(ctx: Ctx, file: File, opts: { origin: 'import' | 'guest'; maxBytes: number; allowVideo: boolean; contributionId?: string; meta?: Record<string, any>; assetId?: string }): Promise<StoredUpload & { sha: string; dims: { width: number | null; height: number | null; orientation: number } }> {
-  if (file.size > opts.maxBytes) throw new ApiError(413, 'payload_too_large', `File is over ${Math.round(opts.maxBytes / 1048576)} MB`);
+  const store = mediaStore(ctx.env);
+  const maxBytes = store.backend === 'd1' ? Math.min(opts.maxBytes, D1_MAX_FILE) : opts.maxBytes;
+  if (file.size > maxBytes) throw new ApiError(413, 'payload_too_large', `File is over ${Math.round(maxBytes / 1048576)} MB`);
   if (file.size === 0) throw bad('file is empty', 'file');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const s = sniff(bytes);
@@ -214,7 +216,7 @@ async function storeUpload(ctx: Ctx, file: File, opts: { origin: 'import' | 'gue
   const assetId = opts.assetId || newId('ast');
   const key = `originals/${assetId}`;
   const dims = dimensions(bytes, s.mime);
-  await mediaStore(ctx.env).put(key, bytes, s.mime);
+  await store.put(key, bytes, s.mime);
   const m = opts.meta || {};
   const stmt = ctx.env.DB.prepare(
     `INSERT INTO assets (id, media_type, mime, bytes, width, height, orientation, sha256, original_key, origin, source_id, source_ref, taken_at, caption, review_state, favorite, visibility, contribution_id, created_at, updated_at)
@@ -394,13 +396,6 @@ route('GET', '/api/v1/songs', async (ctx) => {
 // Review
 // =====================================================================
 
-async function reviewItem(ctx: Ctx, assetId: string, leaseExpires: string) {
-  const a = await ctx.env.DB.prepare('SELECT * FROM assets WHERE id = ?').bind(assetId).first<AssetRow>();
-  if (!a) return null;
-  const image = await imageFor(ctx.env, a, (await derivativesFor(ctx.env, [a.id])).get(a.id), a.caption, 'review');
-  return { asset_id: a.id, image, caption: a.caption, taken_at: a.taken_at, review_state: a.review_state, lease_expires_at: leaseExpires };
-}
-
 async function progress(ctx: Ctx) {
   const now = ctx.now;
   const [states, fav, leased, revs] = await ctx.env.DB.batch([
@@ -441,37 +436,33 @@ route('POST', '/api/v1/review/next', async (ctx) => {
   const now = ctx.now;
   const expires = new Date(Date.now() + LEASE_MS).toISOString();
   const db = ctx.env.DB;
-  let mine = (await db.prepare('SELECT asset_id, expires_at FROM review_leases WHERE reviewer_id = ? AND expires_at > ? ORDER BY expires_at').bind(r.id, now).all<{ asset_id: string; expires_at: string }>()).results;
-  const need = count - mine.length;
-  if (need > 0) {
-    const cand = await db.prepare(
-      `SELECT a.id FROM assets a
-       LEFT JOIN review_leases l ON l.asset_id = a.id AND l.expires_at > ?1
-       WHERE a.origin = 'import' AND a.visibility = 'visible' AND a.media_type = 'image' AND ${SERVABLE_SQL}
-         AND l.asset_id IS NULL
-         AND (a.review_state = 'unreviewed'
-              OR (a.review_state = 'unsure' AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.asset_id = a.id AND d.reviewer_id = ?2 AND d.undone_at IS NULL)))
-       ORDER BY (a.review_state = 'unsure'), random() LIMIT ?3`,
-    ).bind(now, r.id, need * 2).all<{ id: string }>();
-    const stmts = cand.results.slice(0, need * 2).map((c) =>
-      db.prepare(`INSERT INTO review_leases (asset_id, reviewer_id, expires_at) VALUES (?1, ?2, ?3)
-                  ON CONFLICT(asset_id) DO UPDATE SET reviewer_id = excluded.reviewer_id, expires_at = excluded.expires_at
-                  WHERE review_leases.expires_at <= ?4`).bind(c.id, r.id, expires, now),
-    );
-    if (stmts.length) await db.batch(stmts);
-    mine = (await db.prepare('SELECT asset_id, expires_at FROM review_leases WHERE reviewer_id = ? AND expires_at > ? ORDER BY expires_at LIMIT ?').bind(r.id, now, count).all<{ asset_id: string; expires_at: string }>()).results;
-    // release any extra leases beyond count
-    const keep = new Set(mine.map((m) => m.asset_id));
-    const extra = cand.results.filter((c) => !keep.has(c.id)).map((c) => db.prepare('DELETE FROM review_leases WHERE asset_id = ? AND reviewer_id = ?').bind(c.id, r.id));
-    if (extra.length) await db.batch(extra);
-  }
+  const eligible = `a.origin = 'import' AND a.visibility = 'visible' AND a.media_type = 'image' AND ${SERVABLE_SQL}`;
+  // Drop this reviewer's leases on photos that were hidden or decided meanwhile, then top up.
+  // Query count stays fixed regardless of batch size (D1 Free allows 50 queries per request).
+  await db.batch([
+    db.prepare(`DELETE FROM review_leases WHERE reviewer_id = ?1 AND asset_id IN (
+                  SELECT a.id FROM assets a WHERE NOT (${eligible}) OR a.review_state NOT IN ('unreviewed', 'unsure'))`).bind(r.id),
+    db.prepare(`INSERT INTO review_leases (asset_id, reviewer_id, expires_at)
+                SELECT a.id, ?2, ?3 FROM assets a
+                LEFT JOIN review_leases l ON l.asset_id = a.id AND l.expires_at > ?1
+                WHERE ${eligible} AND l.asset_id IS NULL
+                  AND (a.review_state = 'unreviewed'
+                       OR (a.review_state = 'unsure' AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.asset_id = a.id AND d.reviewer_id = ?2 AND d.undone_at IS NULL)))
+                  AND (?4 - (SELECT COUNT(*) FROM review_leases x WHERE x.reviewer_id = ?2 AND x.expires_at > ?1)) > 0
+                ORDER BY (a.review_state = 'unsure'), random()
+                LIMIT MAX(0, ?4 - (SELECT COUNT(*) FROM review_leases x WHERE x.reviewer_id = ?2 AND x.expires_at > ?1))
+                ON CONFLICT(asset_id) DO UPDATE SET reviewer_id = excluded.reviewer_id, expires_at = excluded.expires_at
+                WHERE review_leases.expires_at <= ?1`).bind(now, r.id, expires, count),
+    db.prepare('UPDATE reviewers SET last_seen_at = ? WHERE id = ?').bind(now, r.id),
+  ]);
+  const rows = (await db.prepare(`SELECT a.*, l.expires_at AS lease_expires_at FROM review_leases l JOIN assets a ON a.id = l.asset_id
+                                  WHERE l.reviewer_id = ? AND l.expires_at > ? ORDER BY l.expires_at, a.id LIMIT ?`).bind(r.id, now, count).all<AssetRow & { lease_expires_at: string }>()).results;
+  const derivs = await derivativesFor(ctx.env, rows.map((a) => a.id));
   const items = [];
-  for (const m of mine.slice(0, count)) {
-    const it = await reviewItem(ctx, m.asset_id, m.expires_at);
-    if (it) items.push(it);
+  for (const a of rows) {
+    items.push({ asset_id: a.id, image: await imageFor(ctx.env, a, derivs.get(a.id), a.caption, 'review'), caption: a.caption, taken_at: a.taken_at, review_state: a.review_state, lease_expires_at: a.lease_expires_at });
   }
   const p = await progress(ctx);
-  await db.prepare('UPDATE reviewers SET last_seen_at = ? WHERE id = ?').bind(now, r.id).run();
   return json({ items, remaining: p.unreviewed + p.unsure });
 });
 
@@ -587,20 +578,22 @@ route('GET', '/api/v1/media/:id/:variant', async (ctx) => {
 // Admin
 // =====================================================================
 
-async function assetView(ctx: Ctx, a: AssetRow, derivs?: Awaited<ReturnType<typeof derivativesFor>>, sources?: Map<string, any>) {
+async function assetView(ctx: Ctx, a: AssetRow, derivs?: Awaited<ReturnType<typeof derivativesFor>>, sources?: Map<string, any>, decisionCounts?: Map<string, number>) {
   const d = (derivs || (await derivativesFor(ctx.env, [a.id]))).get(a.id) || [];
   let source = null;
   if (a.source_id) {
     source = sources?.get(a.source_id) || (await ctx.env.DB.prepare('SELECT id, label, kind, url FROM sources WHERE id = ?').bind(a.source_id).first<any>());
   }
-  const decisions = await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM review_decisions WHERE asset_id = ? AND undone_at IS NULL').bind(a.id).first<{ n: number }>();
+  const decided = decisionCounts
+    ? decisionCounts.get(a.id) || 0
+    : (await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM review_decisions WHERE asset_id = ? AND undone_at IS NULL').bind(a.id).first<{ n: number }>())?.n || 0;
   return {
     id: a.id, media_type: a.media_type, mime: a.mime, bytes: a.bytes, width: a.width, height: a.height, sha256: a.sha256,
     origin: a.origin, source, source_ref: a.source_ref, taken_at: a.taken_at, caption: a.caption, review_state: a.review_state,
     favorite: !!a.favorite, visibility: a.visibility, contribution_id: a.contribution_id,
     derivatives: d.map((x) => ({ variant: x.variant, mime: x.mime, width: x.width, height: x.height })),
     image: await imageFor(ctx.env, a, d, a.caption, 'admin'),
-    decisions: decisions?.n || 0, created_at: a.created_at, updated_at: a.updated_at,
+    decisions: decided, created_at: a.created_at, updated_at: a.updated_at,
   };
 }
 
@@ -795,10 +788,14 @@ route('GET', '/api/v1/admin/media', async (ctx) => {
   const rows = await ctx.env.DB.prepare(`SELECT a.* FROM assets a ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.id DESC LIMIT ?`).bind(...binds, limit + 1).all<AssetRow>();
   const pg = page(rows.results, limit);
   const derivs = await derivativesFor(ctx.env, pg.items.map((a) => a.id));
-  const srcRows = await ctx.env.DB.prepare('SELECT id, label, kind, url FROM sources').all<any>();
-  const sources = new Map(srcRows.results.map((s) => [s.id, s]));
+  const [srcRows, decRows] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare('SELECT id, label, kind, url FROM sources'),
+    ctx.env.DB.prepare(`SELECT asset_id, COUNT(*) AS n FROM review_decisions WHERE undone_at IS NULL AND asset_id IN (SELECT a.id FROM assets a ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.id DESC LIMIT ?) GROUP BY asset_id`).bind(...binds, limit + 1),
+  ]);
+  const sources = new Map((srcRows.results as any[]).map((s) => [s.id, s]));
+  const decisionCounts = new Map((decRows.results as any[]).map((d) => [d.asset_id, d.n]));
   const items = [];
-  for (const a of pg.items) items.push(await assetView(ctx, a, derivs, sources));
+  for (const a of pg.items) items.push(await assetView(ctx, a, derivs, sources, decisionCounts));
   return json({ items, next_cursor: pg.next_cursor });
 });
 
@@ -825,6 +822,7 @@ route('PATCH', '/api/v1/admin/media/:id', async (ctx) => {
   if ('visibility' in b) {
     if (!['visible', 'hidden'].includes(b.visibility as string)) throw bad('invalid visibility', 'visibility');
     sets.push('visibility = ?'); binds.push(b.visibility);
+    if (b.visibility === 'hidden') stmts.push(ctx.env.DB.prepare('DELETE FROM review_leases WHERE asset_id = ?').bind(a.id));
   }
   if (sets.length) stmts.push(ctx.env.DB.prepare(`UPDATE assets SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...binds, ctx.now, a.id));
   if ('review_state' in b || 'favorite' in b) {
@@ -909,15 +907,29 @@ route('GET', '/api/v1/admin/contributions', async (ctx) => {
   const { limit, cursor } = keyset(ctx);
   const status = ctx.url.searchParams.get('status');
   if (status && !['live', 'pending', 'hidden'].includes(status)) throw bad('invalid status', 'status');
-  const where = [status ? 'status = ?' : null, cursor ? 'id < ?' : null].filter(Boolean);
+  const where = [status ? 'c.status = ?' : null, cursor ? 'c.id < ?' : null].filter(Boolean);
   const binds = [status, cursor].filter(Boolean);
-  const rows = await ctx.env.DB.prepare(`SELECT id FROM contributions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`).bind(...binds, limit + 1).all<{ id: string }>();
+  const rows = await ctx.env.DB.prepare(
+    `SELECT c.*, (SELECT COUNT(*) FROM removal_requests r WHERE r.target_id = c.id AND r.status = 'open') AS open_removal_requests
+     FROM contributions c ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.id DESC LIMIT ?`,
+  ).bind(...binds, limit + 1).all<any>();
   const pg = page(rows.results, limit);
+  const assetIds = pg.items.map((c) => c.asset_id).filter(Boolean) as string[];
+  const assets = new Map<string, AssetRow>();
+  for (let i = 0; i < assetIds.length; i += 90) {
+    const chunk = assetIds.slice(i, i + 90);
+    const res = await ctx.env.DB.prepare(`SELECT * FROM assets WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all<AssetRow>();
+    for (const a of res.results) assets.set(a.id, a);
+  }
+  const derivs = await derivativesFor(ctx.env, assetIds.length <= 90 ? assetIds : undefined);
   const items = [];
-  for (const r of pg.items) {
-    const view: any = await contributionView(ctx, r.id, 'admin');
-    view.open_removal_requests = (await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM removal_requests WHERE target_id = ? AND status = 'open'").bind(r.id).first<{ n: number }>())?.n || 0;
-    items.push(view);
+  for (const c of pg.items) {
+    const a = c.asset_id ? assets.get(c.asset_id) : undefined;
+    items.push({
+      id: c.id, status: c.status, display_name: c.display_name, memory_text: c.memory_text, caption: c.caption, asset_id: c.asset_id,
+      image: a ? await imageFor(ctx.env, a, derivs.get(a.id), c.caption, 'admin') : null,
+      live_until: c.live_until, created_at: c.created_at, open_removal_requests: c.open_removal_requests,
+    });
   }
   return json({ items, next_cursor: pg.next_cursor });
 });

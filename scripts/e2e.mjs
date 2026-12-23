@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 const BASE = process.env.BASE || 'http://localhost:8787';
 if (/markseverson\.net/.test(BASE)) { console.error('Refusing to run e2e against production.'); process.exit(2); }
 const FIX = 'test-fixtures';
-if (!existsSync(`${FIX}/photo1.jpg`)) execFileSync('python3', ['scripts/make-fixtures.py', FIX]);
+if (!existsSync(`${FIX}/bulk/b59.jpg`)) execFileSync('python3', ['scripts/make-fixtures.py', FIX]);
 
 let passed = 0;
 const results = [];
@@ -373,6 +373,42 @@ r = await call('GET', '/api/v1/admin/stats', { headers: ADMIN });
 check('admin stats', r.status === 200 && typeof r.data.storage_backend === 'string', r.data);
 console.log(`storage backend: ${r.data.storage_backend}`);
 void reviewerBId;
+
+// 13. Scale: request paths must stay under the Workers Free D1 limit (enforced by the dev server)
+{
+  const bulk = [];
+  for (let i = 0; i < 60; i++) {
+    const f = new FormData();
+    f.append('file', file(`bulk/b${String(i).padStart(2, '0')}.jpg`, 'image/jpeg'), `b${i}.jpg`);
+    const x = await call('POST', '/api/v1/admin/media', { headers: ADMIN, form: f });
+    if (x.status === 201 || x.status === 200) bulk.push(x.data.id);
+  }
+  check('bulk import of 60 photos', bulk.length === 60);
+  r = await call('GET', '/api/v1/admin/media?limit=200', { headers: ADMIN });
+  check('admin media list of 60+ items within query limit', r.status === 200 && r.data.items.length >= 60, r.status === 200 ? r.data.items.length : r.data);
+  r = await call('GET', '/api/v1/admin/media', { headers: ADMIN });
+  check('admin media default page (50) within query limit', r.status === 200 && r.data.items.length === 50);
+  r = await call('GET', '/api/v1/admin/contributions?limit=200', { headers: ADMIN });
+  check('admin contributions list within query limit', r.status === 200);
+  r = await call('POST', '/api/v1/admin/reviewers', { headers: ADMIN, body: { name: 'Reviewer C' } });
+  const C = { Authorization: `Bearer ${r.data.token}` };
+  r = await call('POST', '/api/v1/review/next', { headers: C, body: { count: 20 } });
+  check('reviewer gets 20 leases within query limit', r.status === 200 && r.data.items.length === 20, r.status === 200 ? r.data.items.length : r.data);
+  const leasedC = r.data.items.map((i) => i.asset_id);
+  await call('PATCH', `/api/v1/admin/media/${leasedC[0]}`, { headers: ADMIN, body: { visibility: 'hidden' } });
+  await call('PATCH', `/api/v1/admin/media/${leasedC[1]}`, { headers: ADMIN, body: { review_state: 'set_aside' } });
+  r = await call('POST', '/api/v1/review/next', { headers: C, body: { count: 20 } });
+  const again = r.data.items.map((i) => i.asset_id);
+  check('hidden or admin-decided photos leave the reviewer queue', !again.includes(leasedC[0]) && !again.includes(leasedC[1]) && again.length === 20, { len: again.length });
+  r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() } });
+  check('slideshow snapshot within query limit', r.status === 200);
+  const f = new FormData();
+  f.append('file', file('big.jpg', 'image/jpeg'), 'big.jpg');
+  r = await call('POST', '/api/v1/admin/media', { headers: ADMIN, form: f });
+  const bigId = r.data.id;
+  r = await call('GET', `/api/v1/admin/media/${bigId}/original`, { headers: ADMIN });
+  check('large original round-trips byte-identical', r.status === 200 && Buffer.compare(Buffer.from(r.data), readFileSync(`${FIX}/big.jpg`)) === 0);
+}
 
 // restore holding
 await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { site_mode: 'holding', event_mode: 'pre_event', contributions_open: false } });

@@ -19,7 +19,7 @@ Owner: platform (Claude, backend). Frontend and media-import agents build agains
 | Worker | `remember-mark-platform` | preview: `platform.markseverson.net`; production (owner's choice): `markseverson.net` + `www` (www redirects); `workers.dev` and preview URLs off |
 | D1 | `remember-mark-platform` | data, settings, audit, server-generated signing key; media fallback store |
 | R2 | `remember-mark-platform-media` | private originals and derivatives; never public. Optional: without R2 the Worker stores media in D1 |
-| Access app | `Remember Mark platform admin (<host>)` | protects `<host>/admin*` and `<host>/api/v1/admin*`, allow-list from the `ADMIN_EMAILS` secret |
+| Access app | `Remember Mark platform admin (<host>)` | edge login for `<host>/admin*` pages, allow-list from the `ADMIN_EMAILS` secret. `/api/v1/admin*` is verified by the Worker (Access session or `adm_` key) |
 
 Names differ on purpose from the `remember-markseverson` Worker and D1 database that the `codex/service` branch (PR #2) already deployed to `markseverson.net`. The two never share a database, and this workflow refuses to move a hostname that another Worker holds unless the owner passes `take_over_apex=yes`.
 
@@ -78,3 +78,5 @@ npm run test:e2e       # full flow against the local Worker (synthetic data only
 ```
 
 Local admin: send header `X-Dev-Admin: 1` (only honoured when `ENVIRONMENT=development`).
+
+In development the Worker counts D1 queries per request and fails any request over 50, the Workers Free limit, so the end-to-end test catches paths that would break in production.

@@ -32,7 +32,39 @@ async function buildCtx(req: Request, env: Env, url: URL): Promise<Ctx> {
   };
 }
 
+/**
+ * Development only: count D1 queries per request and fail loudly past the Workers Free limit (50),
+ * so tests catch request paths that would break in production on the free plan.
+ */
+const D1_FREE_LIMIT = 50;
+function countingDb(db: D1Database, counter: { n: number }): D1Database {
+  const bump = (k: number) => {
+    counter.n += k;
+    if (counter.n > D1_FREE_LIMIT) throw new ApiError(500, 'internal', `D1 query limit exceeded in development (${counter.n} > ${D1_FREE_LIMIT})`);
+  };
+  const wrapStmt = (st: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(st, {
+      get(t, prop) {
+        const v = Reflect.get(t, prop, t);
+        if (prop === 'bind') return (...a: unknown[]) => wrapStmt((v as (...x: unknown[]) => D1PreparedStatement).apply(t, a));
+        if (prop === 'first' || prop === 'run' || prop === 'all' || prop === 'raw') return (...a: unknown[]) => { bump(1); return (v as (...x: unknown[]) => unknown).apply(t, a); };
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+  const unwrap = new WeakMap<object, D1PreparedStatement>();
+  return new Proxy(db, {
+    get(t, prop) {
+      const v = Reflect.get(t, prop, t);
+      if (prop === 'prepare') return (sql: string) => { const raw = t.prepare(sql); const w = wrapStmt(raw); unwrap.set(w, raw); return w; };
+      if (prop === 'batch') return (stmts: D1PreparedStatement[]) => { bump(stmts.length); return t.batch(stmts); };
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+}
+
 async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
+  const counter = { n: 0 };
+  if (env.ENVIRONMENT === 'development') env = { ...env, DB: countingDb(env.DB, counter) };
   const ctx = await buildCtx(req, env, url);
   try {
     // same-origin guard for state-changing browser requests
@@ -44,7 +76,13 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const m = match(req.method, url.pathname);
     if (!m) throw new ApiError(404, 'not_found', 'No such endpoint');
     ctx.params = m.params;
-    return await m.h(ctx);
+    const res = await m.h(ctx);
+    if (env.ENVIRONMENT === 'development') {
+      const r = new Response(res.body, res);
+      r.headers.set('X-Dev-D1-Queries', String(counter.n));
+      return r;
+    }
+    return res;
   } catch (e) {
     if (e instanceof ApiError) return errorResponse(e, ctx.requestId);
     console.error(JSON.stringify({ request_id: ctx.requestId, path: url.pathname, error: String((e as Error)?.stack || e) }));

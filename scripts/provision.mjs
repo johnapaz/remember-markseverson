@@ -87,10 +87,10 @@ try {
   teamDomain = org.auth_domain;
   const apps = await cf('GET', `/accounts/${ACCOUNT}/access/apps`);
   let app = apps.find((a) => a.name === ACCESS_APP_NAME);
-  const destinations = [
-    { type: 'public', uri: `${DOMAIN}/admin` },
-    { type: 'public', uri: `${DOMAIN}/api/v1/admin` },
-  ];
+  // Only the admin pages sit behind the Access login. /api/v1/admin is checked by the Worker itself:
+  // it verifies the Access session cookie (RS256 against the team's certs, audience-bound) for browsers,
+  // and hashed adm_ keys for import scripts, which an email-only Access policy would otherwise block.
+  const destinations = [{ type: 'public', uri: `${DOMAIN}/admin` }];
   if (!app) {
     if (!ADMIN_EMAILS.length) throw new Error('ADMIN_EMAILS repository secret is empty, so no Access policy can be created');
     app = await cf('POST', `/accounts/${ACCOUNT}/access/apps`, {
@@ -102,7 +102,7 @@ try {
       app_launcher_visible: false,
       policies: [{ name: 'Memorial administrators', decision: 'allow', include: ADMIN_EMAILS.map((email) => ({ email: { email } })) }],
     });
-    note(`Created Access application "${ACCESS_APP_NAME}" for ${DOMAIN}/admin and ${DOMAIN}/api/v1/admin`);
+    note(`Created Access application "${ACCESS_APP_NAME}" for ${DOMAIN}/admin`);
   } else note(`Access application "${ACCESS_APP_NAME}" exists`);
   aud = app.aud;
 } catch (e) {

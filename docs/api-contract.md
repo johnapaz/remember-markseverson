@@ -68,8 +68,9 @@ Breaking changes require `/api/v2` or explicit agreement in the PR.
 - Reviewer tokens and admin keys are revocable. Revocation takes effect on the next request.
 - The reviewer token is in the URL **fragment** (`#t=`) so it is not sent in `Referer` or logged by proxies.
   The frontend reads it, stores it in `sessionStorage` (`rm.reviewToken`), and sends it as a bearer token.
-- Admin routes (`/admin*` pages and `/api/v1/admin/*`) are also protected at the Cloudflare edge by Access.
-  The Worker verifies the Access JWT itself as a second check.
+- Admin pages (`/admin*`) sit behind the Cloudflare Access login at the edge. `/api/v1/admin/*` is not behind the
+  edge login (so `adm_` keys work for scripts); the Worker itself verifies either the Access session (the
+  `CF_Authorization` cookie or `Cf-Access-Jwt-Assertion` header, RS256, audience-bound, email allow-list) or a hashed `adm_` key.
 
 ## 3. Site modes and privacy gates
 
@@ -468,7 +469,7 @@ All writes are recorded in the audit log with the actor (`admin:<email>` or `key
 | Item | Limit |
 |---|---|
 | Guest upload | 15 MiB, one file per contribution; jpeg, png, webp, heic/heif |
-| Admin import | 60 MiB per file; images above plus mp4/mov (`video/mp4`, `video/quicktime`) |
+| Admin import | 60 MiB per file with R2 (30 MiB with the D1 fallback store); images above plus mp4/mov (`video/mp4`, `video/quicktime`) |
 | Memory text | 4000 chars; caption 300; display name 80; song fields 200; song story 2000; removal reason 1000 |
 | Rate limits (per visitor and per IP) | contributions 10 / 10 min; reactions 120 / min; removal requests 20 / 10 min; songs 20 / 10 min; event-code failures 20 / 10 min per IP |
 | Slideshow poll | 1 request / 2 s per visitor (faster gets `429`) |

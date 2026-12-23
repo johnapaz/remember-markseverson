@@ -27,6 +27,11 @@ meta = PngInfo()
 meta.add_text("Comment", "GPS 37.7749,-122.4194")
 img(300, 200, (120, 60, 60), "png").save(f"{out}/photo.png", "PNG", pnginfo=meta)
 img(320, 240, (60, 120, 60), "webp").save(f"{out}/photo.webp", "WEBP", exif=exif.tobytes())
+os.makedirs(f"{out}/bulk", exist_ok=True)
+for i in range(60):
+    Image.new("RGB", (48, 36), (i * 4 % 255, (i * 37) % 255, (i * 91) % 255)).save(f"{out}/bulk/b{i:02d}.jpg", "JPEG", quality=70)
+big = Image.frombytes("RGB", (2400, 1800), os.urandom(2400 * 1800 * 3))
+big.save(f"{out}/big.jpg", "JPEG", quality=95)
 with open(f"{out}/not-an-image.jpg", "wb") as f:
     f.write(b"MZ\x90\x00" + b"\x00" * 200)  # PE header disguised as .jpg
 print("ok", out)

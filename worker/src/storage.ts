@@ -11,7 +11,10 @@ export interface MediaStore {
   get(key: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
 }
 
-const CHUNK = 1_500_000; // D1 row limit is 2 MB
+const CHUNK = 1_900_000; // D1 row limit is 2 MB
+const PARTS_PER_QUERY = 6;
+/** Largest file the D1 fallback accepts, keeping writes well under the 50-queries-per-request limit. */
+export const D1_MAX_FILE = 30 * 1024 * 1024;
 
 class R2Store implements MediaStore {
   readonly backend = 'r2' as const;
@@ -47,13 +50,15 @@ class D1Store implements MediaStore {
     if (!meta) return null;
     const out = new Uint8Array(meta.bytes);
     let o = 0;
-    for (let p = 0; p < meta.parts; p++) {
-      const row = await this.db.prepare('SELECT data FROM blob_parts WHERE key = ? AND part = ?').bind(key, p).first<{ data: ArrayBuffer | number[] }>();
-      if (!row) return null;
-      const chunk = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data as number[]);
-      out.set(chunk, o);
-      o += chunk.length;
+    for (let p = 0; p < meta.parts; p += PARTS_PER_QUERY) {
+      const rows = await this.db.prepare('SELECT part, data FROM blob_parts WHERE key = ? AND part >= ? AND part < ? ORDER BY part').bind(key, p, p + PARTS_PER_QUERY).all<{ part: number; data: ArrayBuffer | number[] }>();
+      for (const row of rows.results) {
+        const chunk = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data as number[]);
+        out.set(chunk, o);
+        o += chunk.length;
+      }
     }
+    if (o !== meta.bytes) return null;
     return { bytes: out, mime: meta.mime };
   }
 }
