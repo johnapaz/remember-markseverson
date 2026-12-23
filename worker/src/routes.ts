@@ -308,7 +308,7 @@ route('GET', '/api/v1/slideshow', async (ctx) => {
     const rows = await ctx.env.DB.prepare('SELECT DISTINCT slide_id FROM slide_changes WHERE seq > ? AND seq <= ? LIMIT 1001').bind(n, maxSeq).all<{ slide_id: string }>();
     if (rows.results.length > 1000) return json({ mode: 'changes', upserts: [], removed: [], changes_cursor: `c_${maxSeq}`, reset: true, ...base });
     const ids = new Set(rows.results.map((r) => r.slide_id));
-    const slides = await eligibleSlides(ctx.env, null, ids, settings.show_unreviewed_imports);
+    const slides = await eligibleSlides(ctx.env, ctx.visitorHash, ids, settings.show_unreviewed_imports);
     const present = new Set(slides.map((s) => s.id));
     return json({ mode: 'changes', upserts: slides.map(publicSlide), removed: [...ids].filter((i) => !present.has(i)), changes_cursor: `c_${maxSeq}`, reset: false, ...base });
   }
@@ -324,7 +324,7 @@ route('GET', '/api/v1/slideshow', async (ctx) => {
     seq = Math.min(Number(m[1]), maxSeq);
     try { after = new TextDecoder().decode(b64urlDecode(m[2])); } catch { throw bad('invalid cursor', 'cursor'); }
   }
-  const all = (await eligibleSlides(ctx.env, null, undefined, settings.show_unreviewed_imports)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
+  const all = (await eligibleSlides(ctx.env, ctx.visitorHash, undefined, settings.show_unreviewed_imports)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
   const rest = after === null ? all : all.filter((s) => s._sort! > after!);
   const pageSlides = rest.slice(0, limit);
   const last = pageSlides[pageSlides.length - 1];
