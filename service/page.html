@@ -51,11 +51,12 @@ function slideshow(){
 async function fullscreen(){await $('#stage').requestFullscreen();try{await navigator.wakeLock.request('screen')}catch{}}
 function pause(){paused=!paused;$('#pause').textContent=paused?'Play':'Pause';clearTimeout(timer);if(!paused)advance()}
 function previous(){if(back.length){let id=back.pop();if(active)deck.unshift(active);advance(id)}}
-let syncing=false
+let syncing=false,loadedFeed=false
 async function sync(){
  if(syncing)return;syncing=true
  try{let data=await api('list'),allowed=new Set(data.items.map(m=>m.id))
- items=data.frozen?items.filter(x=>allowed.has(x.id)):data.items
+ items=data.frozen&&loadedFeed?items.filter(x=>allowed.has(x.id)):data.items
+ loadedFeed=true
  deck=deck.filter(id=>allowed.has(id));queue=queue.filter(id=>allowed.has(id));back=back.filter(id=>allowed.has(id))
  for(let m of [...items].reverse())if(!seen.has(m.id)){seen.add(m.id);if(m.guest&&m.created>started-60000)queue.push(m.id);else if(active)deck.splice(Math.floor(Math.random()*(deck.length+1)),0,m.id)}
  if(active&&!allowed.has(active)){generation++;active='';document.querySelectorAll('#stage section').forEach(x=>x.remove());clearTimeout(timer)}
