@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-local
+dist-artifact
+test-results
+playwright-report
+screenshots
+# Never commit personal media
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.webp
+*.mp4
+*.mov
+.env
+.env.*.local
