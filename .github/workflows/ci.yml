@@ -1,7 +1,7 @@
 name: CI
 on:
   pull_request:
-    paths: ['worker/**', 'migrations/**', 'scripts/**', 'public/**', 'wrangler.jsonc', 'package*.json', '.github/workflows/**']
+    paths: ['web/**', 'service/**', 'worker/**', 'migrations/**', 'scripts/**', 'public/**', 'wrangler.jsonc', 'package*.json', '.github/workflows/**']
 concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
 jobs:
   test:
@@ -15,6 +15,14 @@ jobs:
       - run: pip install --quiet pillow
       - run: npm run typecheck
       - run: npm run test:unit
+      - name: Test standalone service
+        if: hashFiles('service/test.mjs') != ''
+        working-directory: service
+        run: node test.mjs
+      - name: Test and build the frontend
+        if: hashFiles('web/package-lock.json') != ''
+        working-directory: web
+        run: npm ci && npm test && npm run build:platform
       - name: End-to-end flow (local Worker, synthetic data)
         env: { WRANGLER_SEND_METRICS: 'false' }
         run: |
