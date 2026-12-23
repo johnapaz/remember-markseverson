@@ -355,3 +355,25 @@ a.path:hover strong { text-decoration: underline; text-decoration-thickness: 2px
 .analytics-tables th, .analytics-tables td { padding: 0.5rem; border-bottom: 1px solid var(--line); text-align: left; }
 @media (min-width: 850px) { .guestbook { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 @media (max-width: 480px) { .top nav { flex-wrap: wrap; gap: 0.5rem 0.85rem; font-size: 0.95rem; } }
+
+/* Music search is a large-target, keyboard-friendly selection flow. */
+.music-entry { display: grid; min-width: 0; gap: 1rem; align-content: start; }
+.song-search { display: grid; gap: .75rem; min-width: 0; padding: clamp(1rem, 3vw, 1.65rem); border: 1px solid var(--line); border-radius: .65rem; background: var(--mat-light); }
+.song-search h2, .song-search h3, .song-search p { margin: 0; }
+.song-search-form { display: grid; gap: .35rem; }
+.song-search-form label { font-weight: 700; }
+.song-search-input { display: flex; gap: .4rem; min-width: 0; flex-wrap: wrap; }
+.song-search-input input { flex: 1 1 10rem; min-width: 0; width: 100%; background: #fffdf9; border: 1px solid var(--line); border-radius: .3rem; padding: .7rem; font: inherit; }
+.song-search-input button { flex-shrink: 0; min-height: 2.75rem; }
+.search-tracks, .song-selection ul { padding: 0; margin: 0; list-style: none; }
+.search-tracks { display: grid; gap: .3rem; }
+.search-track { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 3.2rem; text-align: left; gap: .65rem; padding: .65rem .75rem; font: inherit; color: inherit; background: #fffdf9; border: 1px solid var(--line); border-radius: .4rem; }
+.search-track.picked { border-color: var(--dusk); box-shadow: inset 0 0 0 1px var(--dusk); }
+.search-track-info { display: grid; gap: .12rem; min-width: 0; overflow-wrap: anywhere; }
+.search-track-info > span { font-size: .9rem; color: var(--umber); }
+.search-check { flex: 0 0 auto; font-size: 1.2rem; font-weight: bold; color: var(--dusk); }
+.song-selection { display: grid; gap: .65rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.song-selection li { display: flex; gap: .4rem; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.song-selection li > span { min-width: 0; }
+.song-selection .big { width: 100%; }
+.search-tracks { max-height: 23rem; overflow-y: auto; overscroll-behavior: contain; }
