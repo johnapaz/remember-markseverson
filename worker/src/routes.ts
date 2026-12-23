@@ -401,7 +401,15 @@ route('POST', '/api/v1/songs/lookup', async (ctx) => {
   await rateLimit(ctx.env, `songlookup:${ctx.ipHash}`, 60, 600);
   const b = await readJson(ctx.req);
   const url = cleanHttpsUrl(b.url, 'url');
-  return json(url ? await lookupSong(url) : {});
+  if (!url) return json({});
+  const target = musicTarget(url);
+  if (target?.id) {
+    // Reuse already identified tracks, matching exact provider and ID rather than arbitrary text.
+    const known = await ctx.env.DB.prepare('SELECT title, artist, url FROM songs WHERE hidden = 0 AND url LIKE ? AND title IS NOT NULL ORDER BY created_at LIMIT 30').bind('%' + target.id + '%').all<{ title: string; artist: string | null; url: string }>();
+    const match = known.results.find((s) => { const other = musicTarget(s.url); return other?.provider === target.provider && other.id === target.id; });
+    if (match?.title && match.artist) return json({ title: match.title, artist: match.artist });
+  }
+  return json(await lookupSong(url));
 });
 
 route('POST', '/api/v1/songs', async (ctx) => {

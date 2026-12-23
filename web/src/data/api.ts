@@ -1,4 +1,5 @@
 import { content } from '../content.ts';
+import { browserSongMetadata } from '../lib/song-lookup.ts';
 import { store, visitorId } from '../lib/id.ts';
 import {
   DataError, type AdminItem, type Analytics, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
@@ -309,7 +310,13 @@ export function createApiAdapter(base: string): DataAdapter {
       if (by) form.set('display_name', by);
       return { live: (await submit(form, clientId, () => {})).status === 'live' };
     },
-    lookupSong: (url) => call('POST', '/songs/lookup', { url }, {}, 6500),
+    async lookupSong(url) {
+      const [server, browser] = await Promise.all([
+        call<{ title?: string; artist?: string }>('POST', '/songs/lookup', { url }, {}, 6500).catch(() => ({} as { title?: string; artist?: string })),
+        browserSongMetadata(url),
+      ]);
+      return { title: server.title || browser.title, artist: server.artist || browser.artist };
+    },
     addSong: async ({ clientId, title, artist, link, by, story }) =>
       toSong(await call<ApiSong>('POST', '/songs', { title, artist, url: link, contributor_name: by, story }, once(clientId))),
 
