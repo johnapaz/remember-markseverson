@@ -1,7 +1,7 @@
 import { content } from '../content.ts';
 import { store, visitorId } from '../lib/id.ts';
 import {
-  DataError, type AdminItem, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
+  DataError, type AdminItem, type Analytics, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
   type RemovalRequest, type Settings, type Song,
 } from './types.ts';
 
@@ -256,6 +256,8 @@ export function createApiAdapter(base: string): DataAdapter {
     },
 
     settings,
+    recordVisit: async (page) => { await call('POST', '/analytics/visit', { page }); },
+    analytics: () => call<Analytics>('GET', '/admin/analytics'),
     photos: (cursor) => sift('all', onlyPhotos, cursor),
     async recentPhotos() {
       const shared = await sift('recent', onlyPhotos);
