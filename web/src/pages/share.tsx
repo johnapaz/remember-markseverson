@@ -206,7 +206,8 @@ export function Share() {
           </div>
           <div class="field">
             <label for="memory">A memory <span class="optional">(optional with photographs)</span></label>
-            <textarea id="memory" rows={6} maxLength={TEXT_LIMIT} value={text} onInput={(e) => {
+            {arrived.current.text && <p class="hint">Your memory has already been saved. Retrying will send only the remaining photos.</p>}
+            <textarea readOnly={arrived.current.text} id="memory" rows={6} maxLength={TEXT_LIMIT} value={text} onInput={(e) => {
               setText(e.currentTarget.value);
               store.set('draft', e.currentTarget.value); // Written at once, in case the phone closes the page.
             }} />
