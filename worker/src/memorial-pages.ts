@@ -36,7 +36,7 @@ const navStyles = `
 .rm-site-nav a:first-child{font-weight:700}.rm-site-nav a:focus-visible,.rm-site-footer a:focus-visible{outline:3px solid #f2c063;outline-offset:3px}
 .rm-site-footer{background:#ece7de;color:#2a211d;padding:1.25rem;gap:.5rem 1rem}
 .rm-site-footer strong{flex-basis:100%;font-family:Georgia,serif}
-[hidden].rm-site-nav,[hidden].rm-site-footer{display:none}
+[hidden].rm-site-nav,[hidden].rm-site-footer,.rm-service-original{display:none!important}
 @media(max-width:400px){.rm-site-nav,.rm-site-footer{font-size:.96rem;gap:.3rem .9rem}}
 `;
 const nav = `<nav class="rm-site-nav" aria-label="Memorial information"><a href="/service">Watch the service</a><a href="/about">About this memorial</a></nav>`;
@@ -48,12 +48,13 @@ const enhancer = `(() => {
     for(const el of document.querySelectorAll('.rm-site-nav,.rm-site-footer')) el.hidden = privateView;
     if(path !== '/') return;
     for(const row of document.querySelectorAll('.paths .path')) {
-      if(row.dataset.memorialService || !row.querySelector('strong')?.textContent?.includes('Watch the service')) continue;
+      if(row.dataset.memorialService || row.classList.contains('rm-service-original') || !row.querySelector('strong')?.textContent?.includes('Watch the service')) continue;
+      row.classList.add('rm-service-original');
       const link = document.createElement('a');
       link.className = 'path'; link.href = '/service'; link.dataset.memorialService = 'true';
       const strong = document.createElement('strong'); strong.textContent = 'Watch the service';
       const help = document.createElement('span'); help.textContent = 'Join the memorial livestream or watch the recording';
-      link.append(strong, help); row.replaceWith(link);
+      link.append(strong, help); row.before(link);
     }
   }
   document.addEventListener('DOMContentLoaded', () => {
