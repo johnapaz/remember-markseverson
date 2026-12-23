@@ -2,6 +2,7 @@ import type { Ctx, Env } from './env.ts';
 import { ApiError, errorResponse, newId } from './http.ts';
 import { getSettings, keyedHash, optionalAdmin } from './core.ts';
 import { match } from './routes.ts';
+import { addOwnershipLink, handleOwnership } from './ownership.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATIC_FILE = /\.(js|mjs|css|map|svg|png|jpg|jpeg|webp|ico|woff2?|ttf|txt|webmanifest|json)$/i;
@@ -117,7 +118,12 @@ export default {
       url.hostname = url.hostname.slice(4);
       return Response.redirect(url.toString(), 301);
     }
+    if (url.pathname === '/my-contributions' || url.pathname.startsWith('/my-contributions/')) {
+      try { return await handleOwnership(await buildCtx(req, env, url)); }
+      catch (e) { return errorResponse(e instanceof ApiError ? e : new ApiError(500, 'internal', 'Could not load your additions'), newId('req')); }
+    }
     if (url.pathname.startsWith('/api/')) return handleApi(req, env, url);
-    return handlePage(req, env, url);
+    const page = await handlePage(req, env, url);
+    return env.CONTRIBUTOR_ACCESS_AUD && !/^\/(?:admin|review|slideshow)(?:\/|$)/.test(url.pathname) ? addOwnershipLink(page) : page;
   },
 } satisfies ExportedHandler<Env>;

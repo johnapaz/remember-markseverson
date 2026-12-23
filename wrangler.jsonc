@@ -31,7 +31,8 @@
     "ENVIRONMENT": "production",
     "PUBLIC_ORIGIN": "https://markseverson.net",
     "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "",
+    "CONTRIBUTOR_ACCESS_AUD": ""
     // ADMIN_EMAILS is a Worker secret (set by the deploy workflow) so it never appears in public logs.
   },
   "observability": { "enabled": true }
