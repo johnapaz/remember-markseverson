@@ -30,7 +30,7 @@ Breaking changes require `/api/v2` or explicit agreement in the PR.
 
 ## 1. Conventions
 
-- Root: `https://markseverson.net/api/v1`. Same-origin only; no CORS for third-party origins.
+- Root: `https://markseverson.net/api/v1` in production, `https://platform.markseverson.net/api/v1` on the preview host. Clients should use relative `/api/v1` paths. Same-origin only; no CORS for third-party origins.
 - JSON bodies use `Content-Type: application/json; charset=utf-8`. Uploads use `multipart/form-data`.
 - Timestamps are ISO 8601 UTC strings with milliseconds, e.g. `2026-12-23T18:04:05.123Z`.
 - Identifiers are opaque, prefixed strings. Never parse them.

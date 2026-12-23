@@ -1,8 +1,18 @@
-name: Deploy to markseverson.net
+name: Deploy memorial platform
 # Manual only. Needs repository secrets CLOUDFLARE_API_TOKEN and ADMIN_EMAILS (see docs/platform/README.md).
 on:
   workflow_dispatch:
-concurrency: { group: deploy-production, cancel-in-progress: false }
+    inputs:
+      target:
+        description: 'preview = platform.markseverson.net; production = markseverson.net'
+        type: choice
+        options: [preview, production]
+        default: preview
+      take_over_apex:
+        description: 'Type yes to move markseverson.net from the Worker currently serving it'
+        type: string
+        default: 'no'
+concurrency: { group: deploy-${{ inputs.target }}, cancel-in-progress: false }
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -13,6 +23,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: bab5a9da3f093facf29a21f37637a01b
       ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
       WRANGLER_SEND_METRICS: 'false'
+      DEPLOY_TARGET: ${{ inputs.target }}
+      TAKE_OVER_APEX: ${{ inputs.take_over_apex }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,9 +44,10 @@ jobs:
         run: printf '%s' "$ADMIN_EMAILS" | npx wrangler secret put ADMIN_EMAILS -c wrangler.deploy.jsonc
       - name: Smoke test
         run: |
-          sleep 10
-          curl -sf https://markseverson.net/ | grep -q "Remembering Mark"
-          curl -sf https://markseverson.net/api/v1/public/config | grep -q site_mode
-          code=$(curl -s -o /dev/null -w "%{http_code}" https://markseverson.net/api/v1/admin/stats)
+          host=$([ "$DEPLOY_TARGET" = production ] && echo markseverson.net || echo platform.markseverson.net)
+          sleep 15
+          curl -sf "https://$host/" | grep -q "Remembering Mark"
+          curl -sf "https://$host/api/v1/public/config" | grep -q site_mode
+          code=$(curl -s -o /dev/null -w "%{http_code}" "https://$host/api/v1/admin/stats")
           echo "admin without sign-in -> $code"; test "$code" != "200"
           echo "### Smoke test passed" >> "$GITHUB_STEP_SUMMARY"

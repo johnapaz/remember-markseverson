@@ -16,10 +16,12 @@ Owner: platform (Claude, backend). Frontend and media-import agents build agains
 
 | Resource | Name | Notes |
 |---|---|---|
-| Worker | `remember-markseverson` | custom domains `markseverson.net`, `www.markseverson.net` (www redirects); `workers.dev` and preview URLs off |
-| D1 | `remember-markseverson` | data, settings, audit, server-generated signing key; media fallback store |
-| R2 | `remember-markseverson-media` | private originals and derivatives; never public. Optional: without R2 the Worker stores media in D1 |
-| Access app | `Remember Mark admin` | protects `markseverson.net/admin*` and `markseverson.net/api/v1/admin*`, allow-list from the `ADMIN_EMAILS` secret |
+| Worker | `remember-mark-platform` | preview: `platform.markseverson.net`; production (owner's choice): `markseverson.net` + `www` (www redirects); `workers.dev` and preview URLs off |
+| D1 | `remember-mark-platform` | data, settings, audit, server-generated signing key; media fallback store |
+| R2 | `remember-mark-platform-media` | private originals and derivatives; never public. Optional: without R2 the Worker stores media in D1 |
+| Access app | `Remember Mark platform admin (<host>)` | protects `<host>/admin*` and `<host>/api/v1/admin*`, allow-list from the `ADMIN_EMAILS` secret |
+
+Names differ on purpose from the `remember-markseverson` Worker and D1 database that the `codex/service` branch (PR #2) already deployed to `markseverson.net`. The two never share a database, and this workflow refuses to move a hostname that another Worker holds unless the owner passes `take_over_apex=yes`.
 
 Free-tier fit: Workers free (100k requests/day), D1 free (5 GB, 5M reads/day, 100k writes/day), R2 free tier (10 GB) if R2 is enabled. Nothing here starts a paid plan.
 
@@ -40,7 +42,9 @@ Production deploys run from GitHub Actions (`Deploy to markseverson.net`, manual
 2. In the GitHub repo → Settings → Secrets and variables → Actions → New repository secret:
    - `CLOUDFLARE_API_TOKEN` = the token
    - `ADMIN_EMAILS` = the email(s) allowed into admin, comma separated
-3. Actions → Deploy to markseverson.net → Run workflow (branch `main`).
+3. Actions → Deploy memorial platform → Run workflow (branch `duet/platform` until PR #1 merges, then `main`).
+   - `target=preview` (default) deploys to `platform.markseverson.net`, held behind the holding page.
+   - `target=production` plus `take_over_apex=yes` moves `markseverson.net` to this Worker. Only do this once you've chosen this backend over the one on PR #2.
 
 The workflow provisions D1/R2/Access idempotently, applies migrations, deploys, sets the admin allow-list as a Worker secret, and smoke-tests the holding page and the admin lock.
 If the domain already has an A/AAAA/CNAME record on `markseverson.net` or `www`, the custom-domain step fails; delete those records (they would be left from the Hover setup) and re-run.

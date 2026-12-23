@@ -1,15 +1,17 @@
 // Remember Mark — Worker configuration (owned by platform; see docs/platform/README.md)
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "remember-markseverson",
+  "name": "remember-mark-platform",
   "main": "worker/src/index.ts",
   "compatibility_date": "2025-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  // Preview host by default. scripts/provision.mjs rewrites routes for the chosen deploy target.
+  // markseverson.net itself is currently served by another Worker (codex/service, PR #2); the apex is
+  // only taken over when the owner runs the deploy workflow with target=production and take_over_apex=yes.
   "routes": [
-    { "pattern": "markseverson.net", "custom_domain": true },
-    { "pattern": "www.markseverson.net", "custom_domain": true }
+    { "pattern": "platform.markseverson.net", "custom_domain": true }
   ],
   "assets": {
     "directory": "./public",
@@ -21,18 +23,18 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "remember-markseverson",
+      "database_name": "remember-mark-platform",
       // Filled in by scripts/provision.mjs at deploy time (local dev does not need it).
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [
-    { "binding": "MEDIA", "bucket_name": "remember-markseverson-media" }
+    { "binding": "MEDIA", "bucket_name": "remember-mark-platform-media" }
   ],
   "vars": {
     "ENVIRONMENT": "production",
-    "PUBLIC_ORIGIN": "https://markseverson.net",
+    "PUBLIC_ORIGIN": "https://platform.markseverson.net",
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": ""
     // ADMIN_EMAILS is a Worker secret (set by the deploy workflow) so it never appears in public logs.

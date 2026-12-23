@@ -11,10 +11,15 @@ import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN;
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID;
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
-const DOMAIN = 'markseverson.net';
-const DB_NAME = 'remember-markseverson';
-const BUCKET = 'remember-markseverson-media';
-const ACCESS_APP_NAME = 'Remember Mark admin';
+const APEX = 'markseverson.net';
+const WORKER = 'remember-mark-platform';
+const TARGET = process.env.DEPLOY_TARGET || 'preview'; // preview | production
+const TAKE_OVER = process.env.TAKE_OVER_APEX === 'yes';
+const DOMAIN = TARGET === 'production' ? APEX : `platform.${APEX}`;
+const DB_NAME = 'remember-mark-platform';
+const BUCKET = 'remember-mark-platform-media';
+const ACCESS_APP_NAME = `Remember Mark platform admin (${DOMAIN})`;
+if (!['preview', 'production'].includes(TARGET)) { console.error('DEPLOY_TARGET must be preview or production'); process.exit(1); }
 if (!TOKEN || !ACCOUNT) { console.error('CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required'); process.exit(1); }
 
 const summary = [];
@@ -34,6 +39,20 @@ async function cf(method, path, body) {
     throw err;
   }
   return data.result;
+}
+
+// --- never take a hostname from another Worker without the owner's explicit say-so ---
+const hostnames = TARGET === 'production' ? [APEX, `www.${APEX}`] : [DOMAIN];
+const domains = await cf('GET', `/accounts/${ACCOUNT}/workers/domains`);
+for (const h of hostnames) {
+  const d = domains.find((x) => x.hostname === h);
+  if (d && d.service !== WORKER) {
+    if (!TAKE_OVER) {
+      console.error(`${h} is attached to Worker "${d.service}". Not taking it over. Re-run with target=production and take_over_apex=yes once the owner has decided.`);
+      process.exit(1);
+    }
+    note(`${h} is attached to "${d.service}" and will move to ${WORKER} (owner chose take_over_apex=yes). The other Worker and its data are left untouched.`);
+  }
 }
 
 // --- D1 ---
@@ -92,9 +111,11 @@ try {
 
 // --- write deploy config ---
 let cfg = readFileSync('wrangler.jsonc', 'utf8');
+cfg = cfg.replace(/"routes": \[[\s\S]*?\],/, `"routes": [${hostnames.map((h) => `{ "pattern": "${h}", "custom_domain": true }`).join(', ')}],`);
+cfg = cfg.replace('"PUBLIC_ORIGIN": "https://platform.markseverson.net"', `"PUBLIC_ORIGIN": "https://${DOMAIN}"`);
 cfg = cfg.replace('"database_id": "00000000-0000-0000-0000-000000000000"', `"database_id": "${db.uuid}"`);
 if (!useR2) cfg = cfg.replace(/"r2_buckets": \[[\s\S]*?\],\n/, '');
 cfg = cfg.replace('"ACCESS_TEAM_DOMAIN": ""', `"ACCESS_TEAM_DOMAIN": "${teamDomain}"`).replace('"ACCESS_AUD": ""', `"ACCESS_AUD": "${aud}"`);
 writeFileSync('wrangler.deploy.jsonc', cfg);
-note(`Wrote wrangler.deploy.jsonc (storage: ${useR2 ? 'R2' : 'D1 fallback'}, admin protection: ${aud ? 'Access' : 'NOT configured'})`);
+note(`Wrote wrangler.deploy.jsonc (target: ${TARGET} at ${DOMAIN}, storage: ${useR2 ? 'R2' : 'D1 fallback'}, admin protection: ${aud ? 'Access' : 'NOT configured'})`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Provisioning\n${summary.map((s) => `- ${s}`).join('\n')}\n`);
