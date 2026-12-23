@@ -442,6 +442,20 @@ void reviewerBId;
   check('large original round-trips byte-identical', r.status === 200 && Buffer.compare(Buffer.from(r.data), readFileSync(`${FIX}/big.jpg`)) === 0);
 }
 
+// 9. Analytics records anonymous visits and remains private to organizers.
+{
+  const prior = await call('GET', '/api/v1/admin/analytics', { headers: ADMIN });
+  const visitor = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
+  const visit = await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/guestbook' } });
+  check('guestbook visit recorded', visit.status === 200);
+  await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/guestbook' } });
+  await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/' } });
+  const after = await call('GET', '/api/v1/admin/analytics', { headers: ADMIN });
+  check('analytics separates page views from daily unique browsers', after.status === 200 && after.data.pageviews === prior.data.pageviews + 3 && after.data.today.browsers === prior.data.today.browsers + 1);
+  check('analytics only returns aggregates', !JSON.stringify(after.data).includes('browser_hash') && !JSON.stringify(after.data).includes(visitor['X-Visitor-Id']));
+  check('analytics admin gate', (await call('GET', '/api/v1/admin/analytics')).status === 401);
+  check('private page tracking needs code', (await call('POST', '/api/v1/analytics/visit', { headers: { 'X-Visitor-Id': randomUUID() }, body: { page: '/guestbook' } })).status === 401);
+}
 // restore holding
 await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { site_mode: 'holding', event_mode: 'pre_event', contributions_open: false } });
 
