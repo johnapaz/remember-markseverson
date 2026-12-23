@@ -195,3 +195,14 @@ test('held arrivals wait for approval, and stopping takes down what just came in
   await expect(guest.getByText('Sample memory').first()).toBeVisible();
   await expect(guest.getByText('Waiting its turn.')).toHaveCount(0);
 });
+
+test('guest book lets family sign and see their message', async ({ page }) => {
+  await page.goto('/guestbook');
+  await page.getByLabel('Your name').fill('Guest');
+  await page.getByLabel('Your message').fill('Thinking of you and your family.');
+  await page.getByRole('button', { name: 'Sign the guest book' }).click();
+  await expect(page.getByText('Your message is in the guest book', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Messages for Mark' }).getByText('Thinking of you and your family.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Thinking of you and your family.')).toBeVisible();
+});
