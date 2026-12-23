@@ -173,6 +173,33 @@ check('slideshow requires event code', r.status === 401);
 r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': 'WRONG-CODE-1', 'X-Visitor-Id': randomUUID() } });
 check('wrong event code rejected', r.status === 401);
 
+
+{
+  const publicVisitor = { 'X-Visitor-Id': randomUUID(), 'Idempotency-Key': randomUUID() };
+  const unique = 'Public invite regression ' + randomUUID();
+  const invite = await call('POST', '/api/v1/public/join', { headers: publicVisitor, body: { kind: 'message', name: 'Synthetic guest', message: unique } });
+  check('public guestbook submission accepted without event code', invite.status === 201 && invite.data.accepted === true);
+  const retry = await call('POST', '/api/v1/public/join', { headers: publicVisitor, body: { kind: 'message', name: 'Synthetic guest', message: unique } });
+  check('public submissions are idempotent', retry.status === 201 && retry.headers.get('Idempotent-Replay') === 'true');
+  const adminMessages = await call('GET', '/api/v1/admin/contributions?status=pending&limit=200', { headers: ADMIN });
+  check('public guestbook message is pending, not sent straight to the slideshow', adminMessages.data.items?.filter(c => c.memory_text === unique && c.status === 'pending').length === 1);
+  const songVisitor = { 'X-Visitor-Id': randomUUID(), 'Idempotency-Key': randomUUID() };
+  const song = await call('POST', '/api/v1/public/join', { headers: songVisitor, body: { kind: 'song', title: unique, artist: 'Synthetic artist' } });
+  check('public song submission accepted without event code', song.status === 201 && song.data.accepted === true);
+  const adminSongs = await call('GET', '/api/v1/admin/songs', { headers: ADMIN });
+  check('public song awaits moderation', adminSongs.data.groups?.flatMap(g => g.suggestions).some(s => s.title === unique && s.hidden));
+  const guestSongs = await call('GET', '/api/v1/songs', { headers: G });
+  check('unapproved public suggestions do not appear in guest soundtrack', !guestSongs.data.groups?.flatMap(g => g.suggestions).some(s => s.title === unique));
+  for (const path of ['/api/v1/gallery', '/api/v1/slideshow', '/api/v1/songs', '/api/v1/admin/stats']) {
+    const response = await call('GET', path, { headers: { 'X-Visitor-Id': publicVisitor['X-Visitor-Id'] } });
+    check('public contributor cannot read protected ' + path, response.status === 401);
+  }
+  const invalid = await call('POST', '/api/v1/public/join', { headers: { 'X-Visitor-Id': randomUUID() }, body: { kind: 'song', url: 'https://example.com/unsafe' } });
+  check('public invite rejects unsupported music URL', invalid.status === 400);
+  const page = await call('GET', '/join');
+  check('public join page loads without credentials', page.status === 200);
+}
+
 // 6. Slideshow collection
 const screen1 = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
 const screen2 = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
