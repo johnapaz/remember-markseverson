@@ -1,0 +1,7 @@
+.mark-bulk{border:1px solid var(--line);border-radius:.65rem;background:var(--mat-light);padding:.7rem 1rem;min-width:0;align-self:start}
+.mark-bulk-toggle{width:100%;min-height:44px;text-align:left;background:transparent;border:0;color:var(--dusk);font:inherit;font-weight:700;cursor:pointer}
+.mark-bulk-content,.mark-bulk-preview{display:grid;gap:.65rem}.mark-bulk-content[hidden],.mark-bulk-preview[hidden],.mark-bulk p:empty{display:none}
+.mark-bulk textarea,.mark-bulk input{font:inherit;background:#fffdf9;border:1px solid var(--line);border-radius:.3rem;padding:.65rem;width:100%;min-width:0;box-sizing:border-box}
+.mark-bulk p{margin:0}.mark-bulk label{font-weight:700}.mark-bulk-list{display:grid;gap:.3rem;list-style:none;padding:0;margin:0}
+.mark-bulk-list li{display:flex;align-items:center;justify-content:space-between;gap:.5rem;overflow-wrap:anywhere}.mark-bulk-list li span{min-width:0}.mark-bulk-done{font-weight:700}
+@media(min-width:60rem){.music:has(>.mark-song-search)>.mark-bulk{grid-column:1;grid-row:2}.music:has(>.mark-song-search)>.music-form{grid-row:3}.music:has(>.mark-song-search)>.songs{grid-row:1/span 3}}
