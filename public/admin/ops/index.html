@@ -45,7 +45,7 @@
 
 <h2>Live and pending contributions</h2>
 <div class="row"><button data-cstatus="live">Live</button><button data-cstatus="pending">Pending</button><button data-cstatus="hidden">Hidden</button></div>
-<div id="contribs"></div>
+<div id="contribs"></div><div id="pages"></div>
 
 <h2>Reviewers</h2>
 <div class="row"><input id="rvname" placeholder="Reviewer name" maxlength="80"><button id="addrv">Create review link</button></div>
@@ -107,12 +107,19 @@
 
   function thumb(image) { return image ? el('img', { src: image.thumb_url, alt: '' }) : el('span', { className: 'muted', textContent: '(text)' }); }
 
-  async function loadContribs() {
-    const d = await api('GET', `/contributions?status=${cstatus}&limit=50`);
+  let requestNumber = 0;
+  async function loadContribs(cursor = '', history = []) {
+    const version = ++requestNumber;
+    const d = await api('GET', `/contributions?status=${cstatus}&limit=50` + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    if (version !== requestNumber) return;
+    const pages = $('#pages');
+    pages.replaceChildren();
+    if (history.length) pages.append(el('button', { textContent: 'Previous', onclick: () => loadContribs(history.at(-1), history.slice(0, -1)) }));
+    if (d.next_cursor) pages.append(el('button', { textContent: 'Next', onclick: () => loadContribs(d.next_cursor, [...history, cursor]) }));
     $('#contribs').replaceChildren(...(d.items.length ? d.items.map((c) => {
       const actions = el('span');
-      if (c.status !== 'hidden') actions.append(el('button', { textContent: 'Hide', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'hidden' }); loadContribs(); } }));
-      if (c.status !== 'live') actions.append(el('button', { textContent: 'Publish', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'live', relive: true }); loadContribs(); } }));
+      if (c.status !== 'hidden') actions.append(el('button', { textContent: 'Hide', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'hidden' }); if (version === requestNumber) loadContribs(cursor, history); } }));
+      if (c.status !== 'live') actions.append(el('button', { textContent: 'Publish', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'live', relive: true }); if (version === requestNumber) loadContribs(cursor, history); } }));
       return el('div', { className: 'card' }, thumb(c.image), el('div', {}, el('strong', { textContent: c.display_name || 'Anonymous' }), ' ', el('span', { className: 'muted', textContent: new Date(c.created_at).toLocaleString() + (c.open_removal_requests ? ` · ${c.open_removal_requests} removal request(s)` : '') }), el('div', { textContent: c.memory_text || '' })), actions);
     }) : [el('p', { className: 'muted', textContent: 'None.' })]));
   }
