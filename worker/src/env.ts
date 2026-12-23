@@ -1,5 +1,9 @@
 export interface Env {
   DB: D1Database;
+  YOUTUBE_PLAYLIST_ID?: string;
+  YOUTUBE_CLIENT_ID?: string;
+  YOUTUBE_CLIENT_SECRET?: string;
+  YOUTUBE_REFRESH_TOKEN?: string;
   /** Optional. When absent, media is stored in D1 (chunked) instead. */
   MEDIA?: R2Bucket;
   ASSETS: Fetcher;
