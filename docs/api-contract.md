@@ -1,6 +1,6 @@
 # Remember Mark — API contract (v1)
 
-Status: **stable draft 1** (2026-12-23). Owner: platform (backend/infrastructure).
+Status: **stable draft 1** (2026-12-23). Implemented in `worker/src/` on `duet/platform`; every endpoint below is covered by `scripts/e2e.mjs` unless noted. Owner: platform (backend/infrastructure).
 Consumers: frontend (Claude), media processing and imports (Dot).
 
 Changes to this file go through a PR on `duet/platform` or a PR that targets it.
@@ -480,7 +480,9 @@ Clients must render user text as text (no `innerHTML`).
 
 - Static frontend is served by the same Worker from `public/` (Workers static assets). The frontend build should
   output into `public/` (keep `public/_holding.html`; platform owns `wrangler.jsonc`).
-- `/api/*` and `/media/*` always reach the Worker first.
+- All requests reach the Worker first. While `site_mode=holding`, every page except `/admin*` and `/review*` (and static files such as `.js`/`.css`) is answered with the holding page, so an unfinished frontend is never exposed.
+- Media URLs live under `/api/v1/media/…` and come only from API responses.
+- `/admin/ops/` is a small platform-owned fallback console (settings presets, event code, reviewers, removal requests, contributions, playlist export, API keys). The frontend owns the rest of `/admin`.
 - Pages to provide: `/` (landing/gallery), `/share` (contribute, reads `?code=`), `/slideshow` (fullscreen screen),
   `/review` (reviewer, reads `#t=`), `/music`, `/admin` (behind Access).
 - When `GET /public/config` reports `site_mode=holding`, show only the holding message.

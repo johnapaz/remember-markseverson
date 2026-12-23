@@ -1,0 +1,24 @@
+name: CI
+on:
+  pull_request:
+    paths: ['worker/**', 'migrations/**', 'scripts/**', 'public/**', 'wrangler.jsonc', 'package*.json', '.github/workflows/**']
+concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: pip install --quiet pillow
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - name: End-to-end flow (local Worker, synthetic data)
+        env: { WRANGLER_SEND_METRICS: 'false' }
+        run: |
+          npx wrangler d1 migrations apply DB --local
+          npx wrangler dev --local --port 8787 --var ENVIRONMENT:development > dev.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -o /dev/null localhost:8787/api/v1/public/config && break; sleep 1; done
+          node scripts/e2e.mjs

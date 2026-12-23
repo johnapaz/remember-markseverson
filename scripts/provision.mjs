@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+/**
+ * Idempotent Cloudflare provisioning for Remember Mark. Runs in GitHub Actions before `wrangler deploy`.
+ * Only touches resources named for this project. Never changes nameservers, other zones or other Workers.
+ *
+ * Env: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ADMIN_EMAILS (comma separated, optional but needed for admin access)
+ * Output: wrangler.deploy.jsonc (git-ignored) with real ids and Access settings.
+ */
+import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+
+const TOKEN = process.env.CLOUDFLARE_API_TOKEN;
+const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID;
+const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const DOMAIN = 'markseverson.net';
+const DB_NAME = 'remember-markseverson';
+const BUCKET = 'remember-markseverson-media';
+const ACCESS_APP_NAME = 'Remember Mark admin';
+if (!TOKEN || !ACCOUNT) { console.error('CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required'); process.exit(1); }
+
+const summary = [];
+const note = (s) => { console.log(s); summary.push(s); };
+
+async function cf(method, path, body) {
+  const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.success === false) {
+    const err = new Error(`${method} ${path} -> ${res.status} ${JSON.stringify(data.errors || data)}`);
+    err.status = res.status;
+    err.errors = data.errors || [];
+    throw err;
+  }
+  return data.result;
+}
+
+// --- D1 ---
+let dbs = await cf('GET', `/accounts/${ACCOUNT}/d1/database?name=${DB_NAME}`);
+let db = dbs.find((d) => d.name === DB_NAME);
+if (!db) {
+  db = await cf('POST', `/accounts/${ACCOUNT}/d1/database`, { name: DB_NAME });
+  note(`Created D1 database ${DB_NAME} (${db.uuid})`);
+} else note(`D1 database ${DB_NAME} exists (${db.uuid})`);
+
+// --- R2 (optional) ---
+let useR2 = true;
+try {
+  try {
+    await cf('GET', `/accounts/${ACCOUNT}/r2/buckets/${BUCKET}`);
+    note(`R2 bucket ${BUCKET} exists`);
+  } catch (e) {
+    if (e.status !== 404 && !e.errors.some((x) => x.code === 10006)) throw e;
+    await cf('POST', `/accounts/${ACCOUNT}/r2/buckets`, { name: BUCKET });
+    note(`Created R2 bucket ${BUCKET}`);
+  }
+} catch (e) {
+  useR2 = false;
+  note(`R2 not available (${e.message.slice(0, 160)}). Media will be stored in D1 instead. Enabling R2 later and redeploying switches new uploads to R2; existing media stays readable only from D1, so decide before importing.`);
+}
+
+// --- Access (admin protection) ---
+let teamDomain = '';
+let aud = '';
+try {
+  const org = await cf('GET', `/accounts/${ACCOUNT}/access/organizations`);
+  teamDomain = org.auth_domain;
+  const apps = await cf('GET', `/accounts/${ACCOUNT}/access/apps`);
+  let app = apps.find((a) => a.name === ACCESS_APP_NAME);
+  const destinations = [
+    { type: 'public', uri: `${DOMAIN}/admin` },
+    { type: 'public', uri: `${DOMAIN}/api/v1/admin` },
+  ];
+  if (!app) {
+    if (!ADMIN_EMAILS.length) throw new Error('ADMIN_EMAILS repository secret is empty, so no Access policy can be created');
+    app = await cf('POST', `/accounts/${ACCOUNT}/access/apps`, {
+      name: ACCESS_APP_NAME,
+      type: 'self_hosted',
+      domain: `${DOMAIN}/admin`,
+      destinations,
+      session_duration: '24h',
+      app_launcher_visible: false,
+      policies: [{ name: 'Memorial administrators', decision: 'allow', include: ADMIN_EMAILS.map((email) => ({ email: { email } })) }],
+    });
+    note(`Created Access application "${ACCESS_APP_NAME}" for ${DOMAIN}/admin and ${DOMAIN}/api/v1/admin`);
+  } else note(`Access application "${ACCESS_APP_NAME}" exists`);
+  aud = app.aud;
+} catch (e) {
+  note(`WARNING: Access not configured (${e.message.slice(0, 200)}). Admin pages and admin API will refuse every request until this is fixed.`);
+}
+
+// --- write deploy config ---
+let cfg = readFileSync('wrangler.jsonc', 'utf8');
+cfg = cfg.replace('"database_id": "00000000-0000-0000-0000-000000000000"', `"database_id": "${db.uuid}"`);
+if (!useR2) cfg = cfg.replace(/"r2_buckets": \[[\s\S]*?\],\n/, '');
+cfg = cfg.replace('"ACCESS_TEAM_DOMAIN": ""', `"ACCESS_TEAM_DOMAIN": "${teamDomain}"`).replace('"ACCESS_AUD": ""', `"ACCESS_AUD": "${aud}"`);
+writeFileSync('wrangler.deploy.jsonc', cfg);
+note(`Wrote wrangler.deploy.jsonc (storage: ${useR2 ? 'R2' : 'D1 fallback'}, admin protection: ${aud ? 'Access' : 'NOT configured'})`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Provisioning\n${summary.map((s) => `- ${s}`).join('\n')}\n`);
