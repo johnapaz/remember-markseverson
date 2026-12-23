@@ -5,6 +5,7 @@ import { useLoad, usePages } from '../lib/hooks.ts';
 import { newId, store } from '../lib/id.ts';
 import { musicService } from '../lib/links.ts';
 import { Page, Problem } from '../ui/shell.tsx';
+import { SongSearch } from './song-search.tsx';
 
 const BLANK = { title: '', artist: '', link: '', story: '' };
 type Lookup = 'idle' | 'loading' | 'found' | 'missing';
@@ -134,8 +135,10 @@ export function Music() {
         {settings.value?.songsPaused ? (
           <p class="note">New suggestions are paused for the moment. Please come back a little later.</p>
         ) : (
+          <div class="music-entry">
+          <SongSearch onAdded={songs.prepend}/>
           <form class="form music-form" onSubmit={send} noValidate>
-            <h2>Add a song</h2>
+            <h2>Already have a song link?</h2>
             <div class="field">
               <label for="link">Paste a song link</label>
               <input type="url" inputMode="url" placeholder="https://…" maxLength={500} ref={link} {...field('link')} disabled={busy} aria-describedby="link-hint music-status" aria-invalid={!!form.link.trim() && !service} />
@@ -164,6 +167,7 @@ export function Music() {
             {added && <p class="added" role="status">{added}</p>}
             <a class="music-jump" href="#songs-title" onClick={(e) => { e.preventDefault(); document.getElementById('songs-title')?.scrollIntoView({ block: 'start' }); }}>See the songs ↓</a>
           </form>
+          </div>
         )}
         <section class="songs" aria-labelledby="songs-title">
           <div class="songs-heading"><h2 id="songs-title">Mark’s soundtrack</h2><span class="hint">{songs.items.length ? songs.items.length + (songs.items.length === 1 ? ' song' : ' songs') : ''}</span></div>

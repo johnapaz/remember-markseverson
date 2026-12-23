@@ -3,7 +3,7 @@ import { browserSongMetadata } from '../lib/song-lookup.ts';
 import { store, visitorId } from '../lib/id.ts';
 import {
   DataError, type AdminItem, type Analytics, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
-  type RemovalRequest, type Settings, type Song,
+  type RemovalRequest, type Settings, type Song, type TrackMatch,
 } from './types.ts';
 
 /** Talks to the Worker, as specified in docs/api-contract.md (v1). Nothing outside this file knows its shapes. */
@@ -309,6 +309,10 @@ export function createApiAdapter(base: string): DataAdapter {
       form.set('memory_text', text);
       if (by) form.set('display_name', by);
       return { live: (await submit(form, clientId, () => {})).status === 'live' };
+    },
+    async searchSongs(query) {
+      const { tracks } = await call<{ tracks: TrackMatch[] }>('GET', '/songs/search?q=' + enc(query), undefined, {}, 9500);
+      return tracks;
     },
     async lookupSong(url) {
       const [server, browser] = await Promise.all([

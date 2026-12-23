@@ -9,6 +9,7 @@ import {
 } from './core.ts';
 import { IMAGE_MIMES, VIDEO_MIMES, dimensions, sniff, stripMetadata } from './media.ts';
 import { lookupSong, musicTarget } from './music.ts';
+import { searchCatalog } from './song-search.ts';
 import { D1_MAX_FILE, mediaStore } from './storage.ts';
 import { type AssetRow, derivativesFor, eligibleSlides, imageFor, publicSlide, servable, summary, WEB_MIMES } from './slides.ts';
 
@@ -395,6 +396,15 @@ export function songGroupKey(artist: string | null, title: string | null): strin
   const n = (s: string | null) => (s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
   return `${n(artist)}|${n(title)}`;
 }
+
+route('GET', '/api/v1/songs/search', async (ctx) => {
+  await requireGuest(ctx);
+  const query = cleanText(ctx.url.searchParams.get('q'), 'q', 150, { singleLine: true, required: true });
+  if (!query || query.length < 2) return json({ tracks: [] });
+  await rateLimit(ctx.env, `songsearch:${ctx.ipHash}`, 20, 60);
+  try { return json({ tracks: await searchCatalog(query) }); }
+  catch { throw new ApiError(503, 'server', 'Song search is temporarily unavailable. You can still add a music link.'); }
+});
 
 route('POST', '/api/v1/songs/lookup', async (ctx) => {
   await requireGuest(ctx);

@@ -242,6 +242,7 @@ export function createLocalAdapter(): DataAdapter {
           s.memories.push({ id: clientId, text, by, createdAt: new Date().toISOString(), rev: s.rev, pending: s.approveFirst });
         return { live: !s.approveFirst };
       }),
+    searchSongs: (query) => read((s) => s.songs.filter((song) => song.title && song.artist && song.link && (song.title + ' ' + song.artist).toLowerCase().includes(query.toLowerCase())).map((song) => ({ id: song.id, title: song.title!, artist: song.artist!, link: song.link! }))),
     lookupSong: async () => ({}),
     addSong: ({ clientId, ...song }) =>
       write((s) => {

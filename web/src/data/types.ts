@@ -27,6 +27,8 @@ export interface Memory {
   createdAt: string;
 }
 
+export interface TrackMatch { id: string; title: string; artist: string; album?: string; link: string }
+
 export interface Song {
   id: string;
   title?: string;
@@ -156,6 +158,7 @@ export interface DataAdapter {
 
   uploadPhoto(photo: PhotoUpload, onProgress: (fraction: number) => void): Promise<Sent>;
   addMemory(input: { clientId: string; text: string; by?: string }): Promise<Sent>;
+  searchSongs(query: string): Promise<TrackMatch[]>;
   lookupSong(link: string): Promise<{ title?: string; artist?: string }>;
   addSong(input: { clientId: string } & Omit<Song, 'id' | 'createdAt'>): Promise<Song>;
 
