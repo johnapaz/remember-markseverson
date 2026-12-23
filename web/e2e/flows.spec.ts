@@ -64,18 +64,22 @@ test('photo viewer: swipe, react, undo, private removal, back button', async ({ 
   await expect(page).toHaveURL(/\/memories$/);
 });
 
-test('songs: needs a title or artist, checks links, lists the result', async ({ page }) => {
+test('songs: accepts a title, artist or music link, checks links, lists the result', async ({ page }) => {
   await page.goto('/music');
   await page.getByRole('button', { name: 'Add this song' }).click();
   await expect(page.getByLabel('Song', { exact: true })).toBeFocused();
   await page.getByLabel('Artist').fill('Test Artist');
-  await page.getByLabel('Link').fill('https://example.com/x');
+  await page.getByLabel('Paste a song link').fill('https://example.com/x');
   await page.getByRole('button', { name: 'Add this song' }).click();
   await expect(page.getByRole('alert')).toContainText('Spotify, Apple Music or YouTube');
-  await page.getByLabel('Link').fill('https://open.spotify.com/track/1');
+  await page.getByLabel('Paste a song link').fill('https://open.spotify.com/track/1');
   await page.getByRole('button', { name: 'Add this song' }).click();
   await expect(page.getByText('Test Artist is on the list')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Listen on Spotify' })).toBeVisible();
+  await page.getByLabel('Paste a song link').fill('https://music.youtube.com/watch?v=H5m-0EmUmag');
+  await page.getByRole('button', { name: 'Add this song' }).click();
+  await expect(page.getByText('Your song is on the list')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Listen on YouTube' })).toBeVisible();
 });
 
 test('reviewer: swipe each way, undo, keyboard, enlarge, progress survives a reload', async ({ page }) => {
@@ -194,4 +198,15 @@ test('held arrivals wait for approval, and stopping takes down what just came in
   await guest.reload();
   await expect(guest.getByText('Sample memory').first()).toBeVisible();
   await expect(guest.getByText('Waiting its turn.')).toHaveCount(0);
+});
+
+test('guest book lets family sign and see their message', async ({ page }) => {
+  await page.goto('/guestbook');
+  await page.getByLabel('Your name').fill('Guest');
+  await page.getByLabel('Your message').fill('Thinking of you and your family.');
+  await page.getByRole('button', { name: 'Sign the guest book' }).click();
+  await expect(page.getByText('Your message is in the guest book', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Messages for Mark' }).getByText('Thinking of you and your family.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Thinking of you and your family.')).toBeVisible();
 });

@@ -182,6 +182,23 @@ check('snapshot includes approved photos', [leasedA[0], leasedA[1], leasedB[1], 
 check('snapshot excludes set-aside and unreviewed', !snapIds.includes(leasedA[2]) && !snapIds.includes(leasedB[0]), { setAside: snapIds.includes(leasedA[2]), unreviewed: snapIds.includes(leasedB[0]), leasedA, leasedB });
 check('favorite has extra weight', r.data.slides.find((s) => s.id === leasedA[1]).weight > 1);
 check('slides expose no source URL', !JSON.stringify(r.data).includes('private-album') && !JSON.stringify(r.data).includes('Synthetic_'));
+// Preload mode leaves the review queue intact while exposing pending imports until set aside.
+const preloadCursor = r.data.changes_cursor;
+await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { show_unreviewed_imports: true } });
+const preloaded = await call('GET', '/api/v1/slideshow', { headers: screen1 });
+check('preload displays unreviewed imports but not set-aside photos', preloaded.data.slides.some(s => s.id === leasedB[0]) && !preloaded.data.slides.some(s => s.id === leasedA[2]));
+const preloadImage = preloaded.data.slides.find(s => s.id === leasedB[0]);
+check('preloaded photo is served', (await call('GET', preloadImage.image.display_url)).status === 200);
+const preloadGallery = await call('GET', '/api/v1/gallery', {headers: screen1});
+check('preloaded photo is in gallery', preloadGallery.data.items.some(s => s.id === leasedB[0]));
+const preloadChanges = await call('GET', '/api/v1/slideshow?since=' + preloadCursor, {headers: screen1});
+check('preloading updates running slideshows', preloadChanges.data.upserts.some(s => s.id === leasedB[0]));
+const reactHeaders = {...screen1, 'X-Visitor-Id': randomUUID()};
+check('preloaded photo accepts hearts', (await call('PUT', '/api/v1/reactions/asset/' + leasedB[0] + '/love', {headers: reactHeaders, body:{}})).status === 200);
+await call('DELETE', '/api/v1/reactions/asset/' + leasedB[0] + '/love', {headers: reactHeaders});
+await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { show_unreviewed_imports: false } });
+check('disabling preload removes the unreviewed photo on poll', (await call('GET', '/api/v1/slideshow?since=' + preloadChanges.data.changes_cursor, {headers: screen1})).data.removed.includes(leasedB[0]));
+r = await call('GET', '/api/v1/slideshow', {headers: screen1});
 const cursor1 = r.data.changes_cursor;
 r = await call('GET', '/api/v1/slideshow', { headers: screen2 });
 const cursor2 = r.data.changes_cursor;
@@ -425,6 +442,20 @@ void reviewerBId;
   check('large original round-trips byte-identical', r.status === 200 && Buffer.compare(Buffer.from(r.data), readFileSync(`${FIX}/big.jpg`)) === 0);
 }
 
+// 9. Analytics records anonymous visits and remains private to organizers.
+{
+  const prior = await call('GET', '/api/v1/admin/analytics', { headers: ADMIN });
+  const visitor = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
+  const visit = await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/guestbook' } });
+  check('guestbook visit recorded', visit.status === 200);
+  await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/guestbook' } });
+  await call('POST', '/api/v1/analytics/visit', { headers: visitor, body: { page: '/' } });
+  const after = await call('GET', '/api/v1/admin/analytics', { headers: ADMIN });
+  check('analytics separates page views from daily unique browsers', after.status === 200 && after.data.pageviews === prior.data.pageviews + 3 && after.data.today.browsers === prior.data.today.browsers + 1);
+  check('analytics only returns aggregates', !JSON.stringify(after.data).includes('browser_hash') && !JSON.stringify(after.data).includes(visitor['X-Visitor-Id']));
+  check('analytics admin gate', (await call('GET', '/api/v1/admin/analytics')).status === 401);
+  check('private page tracking needs code', (await call('POST', '/api/v1/analytics/visit', { headers: { 'X-Visitor-Id': randomUUID() }, body: { page: '/guestbook' } })).status === 401);
+}
 // restore holding
 await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { site_mode: 'holding', event_mode: 'pre_event', contributions_open: false } });
 

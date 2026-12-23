@@ -1,20 +1,21 @@
 import '@fontsource-variable/besley/wght.css';
 import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
 import './styles.css';
-import { render, type ComponentType } from 'preact';
+import { render, type ComponentType, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { connect } from './data/index.ts';
+import { connect, data } from './data/index.ts';
 import { Link, useRoute } from './lib/router.tsx';
 import { Home } from './pages/home.tsx';
 import { Memories } from './pages/memories.tsx';
 import { Music } from './pages/music.tsx';
+import { Guestbook } from './pages/guestbook.tsx';
 import { Share } from './pages/share.tsx';
 import { store } from './lib/id.ts';
 import { GuestGate } from './ui/guest-gate.tsx';
 import { Page, Problem } from './ui/shell.tsx';
 
 const PAGES: Record<string, ComponentType> = {
-  '/': Home, '/memories': Memories, '/share': Share, '/music': Music,
+  '/': Home, '/memories': Memories, '/share': Share, '/music': Music, '/guestbook': Guestbook,
 };
 // Guests on phones never download these.
 const LAZY: Record<string, () => Promise<ComponentType>> = {
@@ -23,7 +24,7 @@ const LAZY: Record<string, () => Promise<ComponentType>> = {
   '/admin': async () => (await import('./pages/admin.tsx')).Admin,
 };
 
-const GATED = new Set(['/memories', '/share', '/music', '/slideshow']);
+const GATED = new Set(['/memories', '/share', '/music', '/guestbook', '/slideshow']);
 
 /** Printed links carry the event code. Keep it on this device and take it out of the address bar. */
 function takeCode() {
@@ -48,12 +49,22 @@ function Lazy({ load }: { load: () => Promise<ComponentType> }) {
   return null;
 }
 
+function Tracked({ path, children }: { path: string; children: ComponentChildren }) {
+  useEffect(() => {
+    if (path === '/' || GATED.has(path)) void data().recordVisit(path).catch(() => {});
+  }, [path]);
+  return <>{children}</>;
+}
+
 function App() {
   const { path } = useRoute();
   const Static = PAGES[path];
   const load = LAZY[path];
   const page = Static ? <Static key={path} /> : load && <Lazy key={path} load={load} />;
-  if (page) return GATED.has(path) ? <GuestGate key="gate">{page}</GuestGate> : page;
+  if (page) {
+    const tracked = <Tracked key={path} path={path}>{page}</Tracked>;
+    return GATED.has(path) ? <GuestGate key="gate">{tracked}</GuestGate> : tracked;
+  }
   return (
     <Page title="Page not found">
       <p>There’s nothing at this address.</p>

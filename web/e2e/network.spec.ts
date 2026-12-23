@@ -218,3 +218,47 @@ test('with no backend at all, every page says so plainly', async ({ page }) => {
   await page.goto('/admin');
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
+
+test('slideshow lets a guest react to the photo on screen and withdraw a private removal request', async ({ page }) => {
+  const mine = { love: false, moved: false, removal_requested: false };
+  const reactions = () => ({ love: Number(mine.love), moved: Number(mine.moved), mine: { ...mine } });
+  await media(page);
+  await api(page, (r, path, url) => {
+    if (path === '/public/config') return json(r, config);
+    if (path === '/session/check') return json(r, { ok: true });
+    if (path === '/slideshow') return json(r, url.searchParams.has('since')
+      ? changes(1) : snapshot([photo('current', { reactions: reactions() })]));
+    if (path === '/reactions/asset/current/love' || path === '/reactions/asset/current/moved') {
+      const kind = path.endsWith('love') ? 'love' : 'moved';
+      mine[kind] = r.request().method() === 'PUT';
+      return json(r, reactions());
+    }
+    if (path === '/removal-requests') {
+      expect(r.request().postDataJSON()).toMatchObject({ target_type: 'asset', target_id: 'current' });
+      mine.removal_requested = true;
+      return json(r, { id: 'request-1' }, 202);
+    }
+    if (path === '/removal-requests/request-1' && r.request().method() === 'DELETE') {
+      mine.removal_requested = false;
+      return json(r, { status: 'withdrawn' });
+    }
+    return refuse(r, 'not_found', 404);
+  });
+  await page.goto('/slideshow');
+  const love = page.getByRole('button', { name: /Love/ });
+  const moved = page.getByRole('button', { name: /Moved/ });
+  await expect(love).toBeVisible();
+  await love.click();
+  await expect(love).toHaveAttribute('aria-pressed', 'true');
+  await moved.click();
+  await expect(moved).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: /Remove\?/ }).click();
+  await expect(page.getByText('Removal requested privately.')).toBeVisible();
+  await page.getByRole('button', { name: /Undo request/ }).click();
+  await expect(page.getByText('Removal request withdrawn.')).toBeVisible();
+  await page.reload();
+  await expect(love).toHaveAttribute('aria-pressed', 'true');
+  await love.click();
+  await expect(love).toHaveAttribute('aria-pressed', 'false');
+  expect(mine).toEqual({ love: false, moved: true, removal_requested: false });
+});
