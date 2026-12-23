@@ -7,6 +7,7 @@ import { Link, useRoute } from '../lib/router.tsx';
 
 const NAV = [
   ['/memories', 'Memories'],
+  ['/guestbook', 'Guest book'],
   ['/share', 'Share'],
   ['/music', 'Music'],
 ] as const;
