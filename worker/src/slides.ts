@@ -147,13 +147,13 @@ export async function summary(env: Env, targetId: string, visitorHash: string | 
 
 /**
  * Every slide guests may currently see. The privacy gate for guest endpoints lives here:
- * imported photos must be approved + visible + displayable; contributions must be live and,
+ * imported photos must be approved (or not set aside when preload is enabled), visible and displayable; contributions must be live and,
  * if they carry a photo, that photo must be visible.
  */
-export async function eligibleSlides(env: Env, visitorHash: string | null, onlyIds?: Set<string>): Promise<Slide[]> {
+export async function eligibleSlides(env: Env, visitorHash: string | null, onlyIds?: Set<string>, showUnreviewed = false): Promise<Slide[]> {
   const now = new Date().toISOString();
   const [assetsRes, contribRes] = await env.DB.batch([
-    env.DB.prepare(`SELECT * FROM assets WHERE origin = 'import' AND review_state = 'approved' AND visibility = 'visible' AND media_type = 'image'`),
+    env.DB.prepare(`SELECT * FROM assets WHERE origin = 'import' AND review_state != 'set_aside' AND (? OR review_state = 'approved') AND visibility = 'visible' AND media_type = 'image'`).bind(showUnreviewed ? 1 : 0),
     env.DB.prepare(`SELECT c.id, c.display_name, c.memory_text, c.caption, c.asset_id, c.live_until, c.created_at, c.updated_at,
                            a.id AS a_id, a.visibility AS a_visibility
                     FROM contributions c LEFT JOIN assets a ON a.id = c.asset_id
