@@ -14,9 +14,9 @@ It is **not** on markseverson.net.
 
 ## 3. What was tested
 
-- 13 unit tests, plus browser tests of every page at 320, 360, 390, 690, 820, 1440 and 1920 pixels wide, in Chromium and in WebKit, the engine iPhones use.
+- 14 unit tests, plus browser tests of every page at 320, 360, 390, 690, 820, 1440 and 1920 pixels wide, in Chromium and in WebKit, the engine iPhones use.
 - With Duet's Worker running locally: event code, uploads, live slideshow, reactions, removal requests, takedowns, approval, songs, and reviewing with undo.
-- An hour of simulated slideshow, a network outage with recovery, a reload while offline, and uploads that fail halfway.
+- An hour of simulated slideshow, a network outage with recovery, takedowns during an outage, and uploads that fail halfway.
 
 Not tested: physical phones, a real television, the venue's network, HEIC photographs from a real iPhone, screen readers, or Cloudflare's sign-in for admin.
 

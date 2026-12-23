@@ -48,7 +48,12 @@ export class SlideQueue<T extends Queued> {
   /** Replaces the set of ids that must not be shown. */
   block(ids: Iterable<string>): void {
     this.blocked = new Set(ids);
-    for (const id of this.blocked) this.items.delete(id);
+    this.keep((id) => !this.blocked.has(id));
+  }
+
+  /** Drops everything the test refuses. */
+  keep(wanted: (id: string) => boolean): void {
+    for (const id of [...this.items.keys()]) if (!wanted(id)) this.items.delete(id);
     const alive = (id: string) => this.items.has(id);
     this.priority = this.priority.filter(alive);
     this.deck = this.deck.filter(alive);

@@ -64,6 +64,15 @@ test('a blocked item disappears everywhere and can come back', () => {
   assert.equal(q.next()!.item.id, 'bad');
 });
 
+test('keep drops what is no longer listed', () => {
+  const q = new SlideQueue(seeded());
+  q.add(make(6), false);
+  q.add([{ id: 'n' }], true);
+  q.keep((id) => ['1', '4'].includes(id));
+  assert.equal(q.size, 2);
+  for (let i = 0; i < 10; i++) assert.ok(['1', '4'].includes(q.next()!.item.id));
+});
+
 test('copes with nothing, one item, and everything blocked', () => {
   const q = new SlideQueue(seeded());
   assert.equal(q.next(), null);

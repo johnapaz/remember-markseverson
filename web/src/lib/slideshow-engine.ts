@@ -137,6 +137,7 @@ export class SlideshowEngine {
 
   private apply(feed: Feed) {
     const first = this.cursor === undefined;
+    const newlyHidden = feed.hiddenIds.some((id) => !this.hidden.has(id));
     this.hidden = new Set(feed.hiddenIds);
     const items: Item[] = [
       ...feed.photos.map((photo): Item => ({ id: photo.id, kind: 'photo', photo })),
@@ -145,13 +146,18 @@ export class SlideshowEngine {
     // Lift old blocks first: something restored by an organizer may be in this same update.
     this.queue.block(this.blocked());
     items.sort((a, b) => created(a).localeCompare(created(b)));
+    if (first) {
+      // A full list. Anything restored earlier that is missing from it was taken down meanwhile.
+      const listed = new Set(items.map((i) => i.id));
+      this.queue.keep((id) => listed.has(id));
+    }
     this.queue.add(items.filter(isLive), true);
     this.queue.add(items.filter((i) => !isLive(i)), false);
     this.cursor = feed.cursor;
     if (this.api.local) {
       /* already kept on this device */
     } else if (first) store.set(SAVED_FEED, JSON.stringify({ ...feed, reactions: [] }));
-    else if (items.length) this.save();
+    else if (items.length || newlyHidden) this.save();
     this.enforce();
     if (feed.reactions.length) this.onReactions(feed.reactions);
     this.set({ count: this.queue.size });
@@ -163,7 +169,7 @@ export class SlideshowEngine {
 
   private enforce() {
     this.queue.block(this.blocked());
-    const off = (s: Slide) => this.hidden.has(s.id) || this.hiddenHere.has(s.id);
+    const off = (s: Slide) => s.kind !== 'invite' && !this.queue.has(s.id);
     if (this.history.some(off)) {
       this.history = this.history.filter((s) => !off(s));
       this.back = 0;

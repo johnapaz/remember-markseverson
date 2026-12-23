@@ -95,6 +95,49 @@ test('slideshow keeps going through an outage and picks up what it missed', asyn
   await expect(page.locator('.slide').first()).toBeVisible();
 });
 
+test('a takedown survives a reload during an outage, and one made meanwhile applies on return', async ({ page }) => {
+  await page.clock.install();
+  let down = false;
+  let taken = false;
+  let listed = ['a', 'b', 'c', 'd'];
+  await media(page);
+  await api(page, (r, path, url) => {
+    if (down) return r.abort();
+    if (path === '/public/config') return json(r, config);
+    if (path === '/session/check') return json(r, { ok: true });
+    const since = url.searchParams.get('since');
+    if (!since) return json(r, { ...snapshot(listed.map((i) => photo(i))), changes_cursor: taken ? 'c_9' : 'c_1' });
+    return json(r, taken && since === 'c_1' ? changes(2, [], ['a']) : changes(Number(since.slice(2))));
+  });
+  const watch = async (seconds: number) => {
+    const seen = new Set<string | null>();
+    for (let i = 0; i < seconds; i++) {
+      await page.clock.runFor(1000);
+      await page.waitForTimeout(15);
+      for (const img of await page.locator('.slide-frame img').all()) seen.add(await img.getAttribute('src').catch(() => null));
+    }
+    return seen;
+  };
+  await page.goto('/slideshow');
+  await expect(page.locator('.slide').first()).toBeVisible();
+  taken = true;
+  await watch(8);
+
+  down = true;
+  await page.reload();
+  await expect(page.locator('.slide').first()).toBeVisible();
+  const offline = await watch(60);
+  expect(offline).not.toContain('/media/a.svg');
+  expect(offline).toContain('/media/b.svg');
+
+  // An organizer takes down b while this screen is away.
+  listed = ['c', 'd'];
+  down = false;
+  await watch(12);
+  const back = await watch(50);
+  expect([...back].filter(Boolean).sort()).toEqual(['/media/c.svg', '/media/d.svg']);
+});
+
 test('an hour unattended: keeps changing, shows everything, does not pile up', async ({ page }) => {
   test.setTimeout(300_000);
   await page.clock.install();
