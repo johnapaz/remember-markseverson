@@ -46,11 +46,15 @@ const adminApps = hosts.flatMap(host => apps.filter(a => a.domain === host + '/a
 const prodApps = adminApps.filter(a => a.domain === APEX + '/admin');
 if (prodApps.length !== 1 || !prodApps[0].aud || !org.auth_domain) throw new Error('Missing or ambiguous production Access application; aborting');
 const audiences = [...new Set(adminApps.map(a => a.aud).filter(Boolean))];
+const contributorApps = apps.filter(a => a.domain === APEX + '/my-contributions');
+if (contributorApps.length > 1 || contributorApps.some(a => !a.aud || audiences.includes(a.aud))) throw new Error('Ambiguous contributor Access application; aborting');
+const contributorAudience = contributorApps[0]?.aud || '';
 let cfg = readFileSync('wrangler.jsonc', 'utf8');
 cfg = cfg.replace(/"routes": \[[\s\S]*?\],/, '"routes": ' + JSON.stringify(hosts.map(pattern => ({pattern, custom_domain: true}))) + ',')
   .replace('"database_id": "00000000-0000-0000-0000-000000000000"', '"database_id": "' + DB_ID + '"')
   .replace('"ACCESS_TEAM_DOMAIN": ""', '"ACCESS_TEAM_DOMAIN": ' + JSON.stringify(org.auth_domain))
-  .replace('"ACCESS_AUD": ""', '"ACCESS_AUD": ' + JSON.stringify(audiences.join(',')));
+  .replace('"ACCESS_AUD": ""', '"ACCESS_AUD": ' + JSON.stringify(audiences.join(',')))
+  .replace('"CONTRIBUTOR_ACCESS_AUD": ""', '"CONTRIBUTOR_ACCESS_AUD": ' + JSON.stringify(contributorAudience));
 if (cfg.includes('00000000-0000-0000-0000-000000000000') || !cfg.includes(DB_ID) || !cfg.includes(prodApps[0].aud)) {
   throw new Error('Generated deployment config did not satisfy production guards');
 }

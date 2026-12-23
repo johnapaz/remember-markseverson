@@ -292,7 +292,7 @@ async function accessKeys(team: string): Promise<Map<string, CryptoKey>> {
   return keys;
 }
 
-async function verifyAccessJwt(token: string, team: string, auds: string[]): Promise<string | null> {
+export async function verifyAccessJwt(token: string, team: string, auds: string[]): Promise<string | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   try {

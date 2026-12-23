@@ -12,6 +12,8 @@ export interface Env {
   ACCESS_AUD?: string;
   /** Comma-separated admin email allowlist, checked after Access JWT verification */
   ADMIN_EMAILS?: string;
+  /** Dedicated email-OTP Access application audience for contributors, never accepted for admin access. */
+  CONTRIBUTOR_ACCESS_AUD?: string;
 }
 
 export type Scope = 'public' | 'guest' | 'reviewer' | 'admin';
