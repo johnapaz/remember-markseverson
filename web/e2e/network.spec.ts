@@ -218,3 +218,89 @@ test('with no backend at all, every page says so plainly', async ({ page }) => {
   await page.goto('/admin');
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
+
+test('slideshow lets a guest react to the photo on screen and withdraw a private removal request', async ({ page }) => {
+  const mine = { love: false, moved: false, removal_requested: false };
+  const reactions = () => ({ love: Number(mine.love), moved: Number(mine.moved), mine: { ...mine } });
+  await media(page);
+  await api(page, (r, path, url) => {
+    if (path === '/public/config') return json(r, config);
+    if (path === '/session/check') return json(r, { ok: true });
+    if (path === '/slideshow') return json(r, url.searchParams.has('since')
+      ? changes(1) : snapshot([photo('current', { reactions: reactions() })]));
+    if (path === '/reactions/asset/current/love' || path === '/reactions/asset/current/moved') {
+      const kind = path.endsWith('love') ? 'love' : 'moved';
+      mine[kind] = r.request().method() === 'PUT';
+      return json(r, reactions());
+    }
+    if (path === '/removal-requests') {
+      expect(r.request().postDataJSON()).toMatchObject({ target_type: 'asset', target_id: 'current' });
+      mine.removal_requested = true;
+      return json(r, { id: 'request-1' }, 202);
+    }
+    if (path === '/removal-requests/request-1' && r.request().method() === 'DELETE') {
+      mine.removal_requested = false;
+      return json(r, { status: 'withdrawn' });
+    }
+    return refuse(r, 'not_found', 404);
+  });
+  await page.goto('/slideshow');
+  const love = page.getByRole('button', { name: /Love/ });
+  const moved = page.getByRole('button', { name: /Moved/ });
+  await expect(love).toBeVisible();
+  await love.click();
+  await expect(love).toHaveAttribute('aria-pressed', 'true');
+  await moved.click();
+  await expect(moved).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: /Remove\?/ }).click();
+  await expect(page.getByText('Removal requested privately.')).toBeVisible();
+  await page.getByRole('button', { name: /Undo request/ }).click();
+  await expect(page.getByText('Removal request withdrawn.')).toBeVisible();
+  await page.reload();
+  await expect(love).toHaveAttribute('aria-pressed', 'true');
+  await love.click();
+  await expect(love).toHaveAttribute('aria-pressed', 'false');
+  expect(mine).toEqual({ love: false, moved: true, removal_requested: false });
+});
+
+test('music automatically fills a pasted link, blocks premature saving, supports editing, and falls back safely', async ({ page }) => {
+  let submitted: any;
+  let resolveLookup!: () => void;
+  const gate = new Promise<void>((r) => { resolveLookup = r; });
+  await page.route('https://www.youtube.com/oembed?**', (r) => r.abort());
+  await api(page, async (r, path) => {
+    if (path === '/public/config') return json(r, config);
+    if (path === '/session/check') return json(r, { ok: true });
+    if (path === '/analytics/visit') return json(r, { ok: true });
+    if (path === '/songs/lookup') {
+      if (r.request().postDataJSON().url.includes('H5m-0EmUmag')) { await gate; return json(r, {title:'A favorite song', artist:'A favorite artist'}); }
+      return json(r, {});
+    }
+    if (path === '/songs' && r.request().method() === 'POST') {
+      submitted = r.request().postDataJSON();
+      return json(r, {id:'test-song', ...submitted, created_at:'2026-12-23T00:00:00Z'}, 201);
+    }
+    if (path === '/songs') return json(r, { groups: [] });
+    return refuse(r, 'not_found', 404);
+  });
+  await page.goto('/music');
+  await expect(page.getByRole('heading', {name:'Music for Mark'})).toBeVisible();
+  await expect(page.getByLabel('Song title')).toHaveCount(0);
+  await page.getByLabel('Paste a song link').fill('https://music.youtube.com/watch?v=H5m-0EmUmag&si=example');
+  await expect(page.getByRole('button', { name: 'Finding song…' })).toBeDisabled();
+  resolveLookup();
+  await expect(page.locator('.song-preview')).toContainText('A favorite song');
+  await expect(page.locator('.song-preview')).toContainText('A favorite artist');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('Song title')).toHaveValue('A favorite song');
+  await page.getByLabel('Song title').fill('Corrected song name');
+  await page.getByRole('button', { name: 'Add song', exact: true }).click();
+  await expect(page.getByText('Corrected song name is on the list')).toBeVisible();
+  expect(submitted.title).toBe('Corrected song name');
+  expect(submitted.artist).toBe('A favorite artist');
+  await expect(page.getByRole('link', { name: 'Listen on YouTube: Corrected song name' })).toHaveAttribute('href', /H5m-0EmUmag/);
+  await page.getByLabel('Paste a song link').fill('https://youtu.be/aaaaaaaaaaa');
+  await expect(page.getByText('We couldn’t find the song details.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add song', exact:true })).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -34,3 +34,30 @@ for (const path of ['/', '/memories', '/memories?photo=sample-3', '/share', '/mu
     await page.screenshot({ path: `screenshots/${info.project.name}/${name}.png` });
   });
 }
+
+
+test('memorial name stays inside the hero when the in-app browser enlarges text', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.hero-name')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const geometry = await page.locator('.hero-name').evaluate((heading) => {
+    const h = heading as HTMLElement;
+    h.style.fontSize = `${parseFloat(getComputedStyle(h).fontSize) * 1.25}px`;
+    const hero = h.closest('.hero')!.getBoundingClientRect();
+    const nav = h.closest('.hero')!.querySelector('.top-over')!.getBoundingClientRect();
+    const names = [...h.querySelectorAll('span')].map((span) => {
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, lines: range.getClientRects().length };
+    });
+    return { hero: { left: hero.left, right: hero.right, bottom: hero.bottom }, navBottom: nav.bottom, names, width: innerWidth };
+  });
+  for (const name of geometry.names) {
+    expect(name.left).toBeGreaterThanOrEqual(geometry.hero.left - 1);
+    expect(name.right).toBeLessThanOrEqual(geometry.hero.right + 1);
+    expect(name.top).toBeGreaterThanOrEqual(geometry.navBottom - 1);
+    expect(name.bottom).toBeLessThanOrEqual(geometry.hero.bottom + 1);
+    if (geometry.width <= 480) expect(name.lines).toBe(1);
+  }
+});
