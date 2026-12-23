@@ -2,6 +2,7 @@ import type { Ctx, Env } from './env.ts';
 import { ApiError, errorResponse, newId } from './http.ts';
 import { getSettings, keyedHash, optionalAdmin } from './core.ts';
 import { match } from './routes.ts';
+import { memorialPage, addMemorialNavigation } from './memorial-pages.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATIC_FILE = /\.(js|mjs|css|map|svg|png|jpg|jpeg|webp|ico|woff2?|ttf|txt|webmanifest|json)$/i;
@@ -107,7 +108,9 @@ async function handlePage(req: Request, env: Env, url: URL): Promise<Response> {
     const r = await holdingPage();
     return withHeaders(new Response(r.body, { status: 200, headers: r.headers }), { ...PAGE_HEADERS, 'Cache-Control': 'no-cache' });
   }
-  return withHeaders(await env.ASSETS.fetch(req), PAGE_HEADERS);
+  const memorial = memorialPage(path, env.MEMORIAL_VIDEO_URL);
+  if (memorial) return withHeaders(memorial, PAGE_HEADERS);
+  return addMemorialNavigation(withHeaders(await env.ASSETS.fetch(req), PAGE_HEADERS), path);
 }
 
 export default {
