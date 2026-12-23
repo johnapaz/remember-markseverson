@@ -183,6 +183,13 @@ export async function checkEventCode(ctx: Ctx): Promise<boolean> {
   if (!code) return false;
   const row = await ctx.env.DB.prepare("SELECT value FROM secrets WHERE name = 'event_code_hash'").first<{ value: string }>();
   if (!row) return false;
+  // Refuse to compare at all once this IP has used up its failure budget for the window.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fails = await ctx.env.DB.prepare('SELECT window_start, count FROM rate_limits WHERE bucket = ?').bind(`codefail:${ctx.ipHash}`).first<{ window_start: number; count: number }>();
+  if (fails && fails.window_start === nowSec - (nowSec % 600) && fails.count >= 20) {
+    const retry = fails.window_start + 600 - nowSec;
+    throw new ApiError(429, 'rate_limited', 'Too many attempts, please wait a moment', { retry_after: retry }, { 'Retry-After': String(retry) });
+  }
   const h = await sha256Hex(`event:${normalizeCode(code)}`);
   if (timingSafeEqual(h, row.value)) return true;
   await rateLimit(ctx.env, `codefail:${ctx.ipHash}`, 20, 600);

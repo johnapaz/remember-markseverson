@@ -170,6 +170,13 @@ const G2 = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
 
 r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Visitor-Id': randomUUID() } });
 check('slideshow requires event code', r.status === 401);
+{
+  // exhaust the failure budget from a distinct client IP, then even the right code is refused
+  const ip = { 'CF-Connecting-IP': '203.0.113.7' };
+  for (let i = 0; i < 21; i++) await call('POST', '/api/v1/session/check', { headers: { ...ip, 'X-Event-Code': `WRONG-${i}-XXXX` } });
+  const blocked = await call('POST', '/api/v1/session/check', { headers: { ...ip, 'X-Event-Code': CODE } });
+  check('event-code guessing locks out even the right code', blocked.status === 429, blocked.status);
+}
 r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': 'WRONG-CODE-1', 'X-Visitor-Id': randomUUID() } });
 check('wrong event code rejected', r.status === 401);
 

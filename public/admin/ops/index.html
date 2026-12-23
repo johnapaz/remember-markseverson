@@ -107,14 +107,34 @@
 
   function thumb(image) { return image ? el('img', { src: image.thumb_url, alt: '' }) : el('span', { className: 'muted', textContent: '(text)' }); }
 
-  async function loadContribs() {
-    const d = await api('GET', `/contributions?status=${cstatus}&limit=50`);
-    $('#contribs').replaceChildren(...(d.items.length ? d.items.map((c) => {
+  async function loadContribs(cursor) {
+    const d = await api('GET', `/contributions?status=${cstatus}&limit=50${cursor ? `&cursor=${cursor}` : ''}`);
+    const render = (c) => {
       const actions = el('span');
       if (c.status !== 'hidden') actions.append(el('button', { textContent: 'Hide', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'hidden' }); loadContribs(); } }));
       if (c.status !== 'live') actions.append(el('button', { textContent: 'Publish', onclick: async () => { await api('PATCH', `/contributions/${c.id}`, { status: 'live', relive: true }); loadContribs(); } }));
       return el('div', { className: 'card' }, thumb(c.image), el('div', {}, el('strong', { textContent: c.display_name || 'Anonymous' }), ' ', el('span', { className: 'muted', textContent: new Date(c.created_at).toLocaleString() + (c.open_removal_requests ? ` · ${c.open_removal_requests} removal request(s)` : '') }), el('div', { textContent: c.memory_text || '' })), actions);
-    }) : [el('p', { className: 'muted', textContent: 'None.' })]));
+    };
+    const box = $('#contribs');
+    if (!cursor) box.replaceChildren();
+    box.querySelector('.more')?.remove();
+    if (!cursor && !d.items.length) box.append(el('p', { className: 'muted', textContent: 'None.' }));
+    box.append(...d.items.map(render));
+    if (d.next_cursor) box.append(el('button', { className: 'more', textContent: 'Load more', onclick: () => loadContribs(d.next_cursor) }));
+  }
+
+  function renderRemoval(r) {
+    return el('div', { className: 'card' },
+      el('div', {}, el('code', { textContent: `${r.target_type} ${r.target_id}` }), ' ', el('span', { className: 'muted', textContent: new Date(r.created_at).toLocaleString() }), el('div', { textContent: r.reason || '(no reason given)' })),
+      el('button', { className: 'danger', textContent: 'Hide it', onclick: async () => { await api('PATCH', `/removal-requests/${r.id}`, { status: 'actioned', hide_target: true }); load(); } }),
+      el('button', { textContent: 'Keep it', onclick: async () => { await api('PATCH', `/removal-requests/${r.id}`, { status: 'dismissed' }); load(); } }));
+  }
+  async function moreRemovals(cursor) {
+    const d = await api('GET', `/removal-requests?status=open&cursor=${cursor}`);
+    const box = $('#removals');
+    box.querySelector('.more')?.remove();
+    box.append(...d.items.map(renderRemoval));
+    if (d.next_cursor) box.append(el('button', { className: 'more', textContent: 'Load more', onclick: () => moreRemovals(d.next_cursor) }));
   }
 
   async function load() {
@@ -122,12 +142,9 @@
     $('#me').textContent = me.actor;
     $('#settings').replaceChildren(...['site_mode', 'event_mode', 'contributions_open', 'auto_publish', 'reactions_open', 'songs_open'].map((k) => el('span', { className: 'secret', textContent: `${k}: ${s[k]}` })));
     $('#stats').textContent = JSON.stringify(stats, null, 2);
-    $('#rmvcount').textContent = `(${rm.items.length} open)`;
-    $('#removals').replaceChildren(...(rm.items.length ? rm.items.map((r) => el('div', { className: 'card' },
-      el('div', {}, el('code', { textContent: `${r.target_type} ${r.target_id}` }), ' ', el('span', { className: 'muted', textContent: new Date(r.created_at).toLocaleString() }), el('div', { textContent: r.reason || '(no reason given)' })),
-      el('button', { className: 'danger', textContent: 'Hide it', onclick: async () => { await api('PATCH', `/removal-requests/${r.id}`, { status: 'actioned', hide_target: true }); load(); } }),
-      el('button', { textContent: 'Keep it', onclick: async () => { await api('PATCH', `/removal-requests/${r.id}`, { status: 'dismissed' }); load(); } }),
-    )) : [el('p', { className: 'muted', textContent: 'None.' })]));
+    $('#rmvcount').textContent = rm.next_cursor ? `(${rm.items.length}+ open)` : `(${rm.items.length} open)`;
+    $('#removals').replaceChildren(...(rm.items.length ? rm.items.map(renderRemoval) : [el('p', { className: 'muted', textContent: 'None.' })]));
+    if (rm.next_cursor) $('#removals').append(el('button', { className: 'more', textContent: 'Load more', onclick: () => moreRemovals(rm.next_cursor) }));
     const p = rv.progress;
     $('#progress').textContent = `Photos: ${p.total} · unreviewed ${p.unreviewed} · approved ${p.approved} · set aside ${p.set_aside} · unsure ${p.unsure} · favorites ${p.favorites} · in progress ${p.leased}`;
     $('#reviewers').replaceChildren(el('tr', {}, el('th', { textContent: 'Name' }), el('th', { textContent: 'Decided' }), el('th', { textContent: 'Last seen' }), el('th')),
