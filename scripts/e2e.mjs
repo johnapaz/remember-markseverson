@@ -87,8 +87,17 @@ check('imported 6 photos (or found existing)', imported.length === 6);
 for (const id of imported) await call('PATCH', `/api/v1/admin/media/${id}`, { headers: ADMIN, body: { review_state: 'unreviewed', favorite: false, visibility: 'visible' } });
 await call('POST', '/api/v1/admin/review/release-leases', { headers: ADMIN });
 
-// derivative upload (Dot's step)
-r = await call('PUT', `/api/v1/admin/media/${imported[5]}/derivatives/display`, { headers: { ...ADMIN, 'Content-Type': 'image/webp' }, raw: readFileSync(`${FIX}/photo.webp`) });
+// derivative upload (Dot's step) on a separate, pre-approved import so reviewer leases never touch it
+let derivId;
+{
+  const f = new FormData();
+  f.append('file', file('photo.png', 'image/png'), 'deriv-source.png');
+  f.append('meta', JSON.stringify({ source_id: sourceId, source_ref: 'Synthetic_png', review_state: 'approved' }));
+  r = await call('POST', '/api/v1/admin/media', { headers: ADMIN, form: f });
+  derivId = r.data.id;
+  check('import pre-approved photo', (r.status === 201 || r.status === 200) && r.data.review_state === 'approved', r.data);
+}
+r = await call('PUT', `/api/v1/admin/media/${derivId}/derivatives/display`, { headers: { ...ADMIN, 'Content-Type': 'image/webp' }, raw: readFileSync(`${FIX}/photo.webp`) });
 check('upload display derivative', r.status === 200 && r.data.derivatives.some((d) => d.variant === 'display'), r.data);
 
 // 4. Reviewers
@@ -127,12 +136,27 @@ r = await call('POST', `/api/v1/review/decisions/${unsureDecision}/undo`, { head
 check('undo returns photo to unreviewed', r.status === 200 && r.data.review_state === 'unreviewed');
 r = await call('POST', '/api/v1/review/decisions', { headers: B, body: { asset_id: leasedB[1], decision: 'approve' } });
 const approveB = r.data.id;
-r = await call('PATCH', `/api/v1/admin/media/${imported[5]}`, { headers: ADMIN, body: { review_state: 'approved' } });
-check('admin override approves photo that has a derivative', r.status === 200 && r.data.review_state === 'approved', r.data);
+r = await call('PATCH', `/api/v1/admin/media/${derivId}`, { headers: ADMIN, body: { review_state: 'approved', favorite: false } });
+check('admin override keeps the derivative photo approved', r.status === 200 && r.data.review_state === 'approved', r.data);
 r = await call('GET', '/api/v1/review/progress', { headers: A });
 check('progress statistics', r.status === 200 && r.data.approved >= 3 && r.data.set_aside >= 1 && r.data.favorites >= 1, r.data);
 r = await call('GET', '/api/v1/review/me', { headers: A });
 check('reviewer stats', r.data.stats.decided === 3 && r.data.stats.favorites === 1, r.data.stats);
+
+// concurrent final decisions on the same photo: exactly one wins
+{
+  await call('POST', '/api/v1/admin/review/release-leases', { headers: ADMIN });
+  const target = leasedB[2];
+  const [x, y] = await Promise.all([
+    call('POST', '/api/v1/review/decisions', { headers: A, body: { asset_id: target, decision: 'approve' } }),
+    call('POST', '/api/v1/review/decisions', { headers: B, body: { asset_id: target, decision: 'set_aside' } }),
+  ]);
+  const codes = [x.status, y.status].sort();
+  const winner = x.status === 201 ? x : y;
+  const state = (await call('GET', `/api/v1/admin/media/${target}`, { headers: ADMIN })).data.review_state;
+  check('concurrent decisions: one 201 and one 409, state matches winner', codes[0] === 201 && codes[1] === 409 && state === winner.data.review_state, { codes, state });
+  await call('PATCH', `/api/v1/admin/media/${target}`, { headers: ADMIN, body: { review_state: 'unreviewed' } });
+}
 
 // 5. Open the event
 r = await call('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { site_mode: 'open', event_mode: 'live', contributions_open: true, auto_publish: true, reactions_open: true, songs_open: true, live_priority_seconds: 300 } });
@@ -154,8 +178,8 @@ const screen1 = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
 const screen2 = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
 r = await call('GET', '/api/v1/slideshow', { headers: screen1 });
 const snapIds = r.data.slides.map((s) => s.id);
-check('snapshot includes approved photos', [leasedA[0], leasedA[1], leasedB[1], imported[5]].every((id) => snapIds.includes(id)), snapIds);
-check('snapshot excludes set-aside and unreviewed', !snapIds.includes(leasedA[2]) && !snapIds.includes(leasedB[0]));
+check('snapshot includes approved photos', [leasedA[0], leasedA[1], leasedB[1], derivId].every((id) => snapIds.includes(id)), snapIds);
+check('snapshot excludes set-aside and unreviewed', !snapIds.includes(leasedA[2]) && !snapIds.includes(leasedB[0]), { setAside: snapIds.includes(leasedA[2]), unreviewed: snapIds.includes(leasedB[0]), leasedA, leasedB });
 check('favorite has extra weight', r.data.slides.find((s) => s.id === leasedA[1]).weight > 1);
 check('slides expose no source URL', !JSON.stringify(r.data).includes('private-album') && !JSON.stringify(r.data).includes('Synthetic_'));
 const cursor1 = r.data.changes_cursor;
@@ -164,8 +188,32 @@ const cursor2 = r.data.changes_cursor;
 const pub = await call('GET', r.data.slides.find((s) => s.id === leasedA[0]).image.display_url);
 check('public image served without EXIF', pub.status === 200 && !Buffer.from(pub.data).includes('SyntheticCam') && !Buffer.from(pub.data).includes('Model-X'));
 check('public image security headers', pub.headers.get('x-content-type-options') === 'nosniff' && (pub.headers.get('cache-control') || '').startsWith('private'));
-const derivSlide = r.data.slides.find((s) => s.id === imported[5]);
+const derivSlide = r.data.slides.find((s) => s.id === derivId);
 check('derivative used for display', derivSlide.image.mime === 'image/webp');
+
+// snapshot paging stays consistent when a slide is hidden between pages
+{
+  const scr = { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() };
+  const p1 = await call('GET', '/api/v1/slideshow?limit=1', { headers: scr });
+  const first = p1.data.slides[0].id;
+  await call('POST', `/api/v1/admin/media/${first}/hide`, { headers: ADMIN });
+  const seen = [first];
+  let next = p1.data.next_cursor;
+  let lastCursor = p1.data.changes_cursor;
+  while (next) {
+    await new Promise((res) => setTimeout(res, 1600));
+    const p = await call('GET', `/api/v1/slideshow?limit=1&cursor=${next}`, { headers: scr });
+    seen.push(...p.data.slides.map((x) => x.id));
+    next = p.data.next_cursor;
+    lastCursor = p.data.changes_cursor;
+  }
+  await new Promise((res) => setTimeout(res, 1600));
+  const full = (await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() } })).data.slides.map((x) => x.id);
+  check('paged snapshot skips nothing after a mid-paging hide', full.every((id) => seen.includes(id)), { seen, full });
+  const poll = await call('GET', `/api/v1/slideshow?since=${lastCursor}`, { headers: scr });
+  check('paged screen then learns about the hide', poll.data.removed.includes(first), poll.data);
+  await call('POST', `/api/v1/admin/media/${first}/unhide`, { headers: ADMIN });
+}
 
 // 7. Guest contribution goes live
 const t0 = Date.now();
@@ -272,6 +320,18 @@ r = await call('POST', '/api/v1/songs', { headers: G2, body: { title: 'into the 
 r = await call('POST', '/api/v1/songs', { headers: G2, body: { title: 'Free Bird', artist: 'Lynyrd Skynyrd' } });
 r = await call('POST', '/api/v1/songs', { headers: G2, body: { title: 'x', url: 'javascript:alert(1)' } });
 check('non-https song link rejected', r.status === 400);
+{
+  const key = 'song-' + randomUUID();
+  const hdr = { ...G2, 'Idempotency-Key': key };
+  const rs = await Promise.all([1, 2, 3].map(() => call('POST', '/api/v1/songs', { headers: hdr, body: { title: 'Concurrent Song', artist: 'Retry Band' } })));
+  const ok = rs.filter((x) => x.status === 201 || x.status === 200);
+  await new Promise((res) => setTimeout(res, 300));
+  const replay = await call('POST', '/api/v1/songs', { headers: hdr, body: { title: 'Concurrent Song', artist: 'Retry Band' } });
+  const ids = new Set([...ok.map((x) => x.data.id), replay.data.id]);
+  const groups = (await call('GET', '/api/v1/songs', { headers: G })).data.groups;
+  const g = groups.find((x) => x.group_key === 'retry band|concurrent song');
+  check('concurrent retries with one idempotency key create one song', ids.size === 1 && g && g.count === 1 && rs.every((x) => [200, 201, 409].includes(x.status)), { statuses: rs.map((x) => x.status), count: g?.count });
+}
 r = await call('GET', '/api/v1/songs', { headers: G });
 const mystic = r.data.groups.find((g) => g.group_key === 'van morrison|into the mystic');
 check('duplicate suggestions grouped', mystic && mystic.count >= 2, r.data.groups);

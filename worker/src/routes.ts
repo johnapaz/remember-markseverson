@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Ctx } from './env.ts';
 import {
-  ApiError, bad, bool, cleanHttpsUrl, cleanText, forbidden, intParam, json, newId, notFound, randomToken, readJson, sha256Hex,
+  ApiError, b64url, b64urlDecode, bad, bool, cleanHttpsUrl, cleanText, forbidden, intParam, json, newId, notFound, randomToken, readJson, sha256Hex,
 } from './http.ts';
 import {
   type Admin, auditStmt, changeStmt, DEFAULT_SETTINGS, getSettings, idempotent, normalizeCode, rateLimit, requireAdmin,
@@ -310,13 +310,26 @@ route('GET', '/api/v1/slideshow', async (ctx) => {
     return json({ mode: 'changes', upserts: slides.map(publicSlide), removed: [...ids].filter((i) => !present.has(i)), changes_cursor: `c_${maxSeq}`, reset: false, ...base });
   }
   const limit = intParam(ctx.url.searchParams.get('limit'), 500, 1, 500);
-  const offset = parseOffset(ctx.url.searchParams.get('cursor'));
-  const slides = (await eligibleSlides(ctx.env, null)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
+  // Snapshot pages use keyset pagination on the stable sort key, and every page reports the change
+  // cursor of the first page, so anything hidden or added while paging arrives on the next poll.
+  let after: string | null = null;
+  let seq = maxSeq;
+  const cur = ctx.url.searchParams.get('cursor');
+  if (cur) {
+    const m = cur.match(/^s(\d+)_([A-Za-z0-9_-]+)$/);
+    if (!m) throw bad('invalid cursor', 'cursor');
+    seq = Math.min(Number(m[1]), maxSeq);
+    try { after = new TextDecoder().decode(b64urlDecode(m[2])); } catch { throw bad('invalid cursor', 'cursor'); }
+  }
+  const all = (await eligibleSlides(ctx.env, null)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
+  const rest = after === null ? all : all.filter((s) => s._sort! > after!);
+  const pageSlides = rest.slice(0, limit);
+  const last = pageSlides[pageSlides.length - 1];
   return json({
     mode: 'snapshot',
-    slides: slides.slice(offset, offset + limit).map(publicSlide),
-    next_cursor: offset + limit < slides.length ? `o_${offset + limit}` : null,
-    changes_cursor: `c_${maxSeq}`,
+    slides: pageSlides.map(publicSlide),
+    next_cursor: rest.length > limit && last ? `s${seq}_${b64url(new TextEncoder().encode(last._sort!))}` : null,
+    changes_cursor: `c_${seq}`,
     ...base,
   });
 });
@@ -488,14 +501,27 @@ route('POST', '/api/v1/review/decisions', async (ctx) => {
       if (last && last.reviewer_id !== r.id) throw new ApiError(409, 'conflict', 'Someone already decided this photo', { review_state: a.review_state });
     }
     const id = newId('dec');
-    await ctx.env.DB.batch([
-      ctx.env.DB.prepare('INSERT INTO review_decisions (id, asset_id, actor, reviewer_id, decision, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, assetId, `reviewer:${r.id}`, r.id, decision, ctx.now),
-      ctx.env.DB.prepare(RECOMPUTE_SQL).bind(assetId, ctx.now),
-      ctx.env.DB.prepare('DELETE FROM review_leases WHERE asset_id = ?').bind(assetId),
-      ctx.env.DB.prepare('UPDATE reviewers SET last_seen_at = ? WHERE id = ?').bind(ctx.now, r.id),
-      changeStmt(ctx.env, assetId, ctx.now),
-      auditStmt(ctx.env, `reviewer:${r.id}`, 'review.decide', assetId, { decision, decision_id: id }, ctx.now),
+    const db = ctx.env.DB;
+    const ifInserted = 'EXISTS (SELECT 1 FROM review_decisions WHERE id = ?)';
+    // The conflict rule is re-checked inside the same transaction as the write, so two concurrent
+    // reviewers cannot both record a final decision.
+    const res = await db.batch([
+      db.prepare(`INSERT INTO review_decisions (id, asset_id, actor, reviewer_id, decision, created_at)
+                  SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                  WHERE (SELECT review_state FROM assets WHERE id = ?2) NOT IN ('approved', 'set_aside')
+                     OR (SELECT reviewer_id FROM review_decisions WHERE asset_id = ?2 AND undone_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) IS ?4`)
+        .bind(id, assetId, `reviewer:${r.id}`, r.id, decision, ctx.now),
+      db.prepare(RECOMPUTE_SQL).bind(assetId, ctx.now),
+      db.prepare(`DELETE FROM review_leases WHERE asset_id = ? AND ${ifInserted}`).bind(assetId, id),
+      db.prepare(`UPDATE reviewers SET last_seen_at = ? WHERE id = ?`).bind(ctx.now, r.id),
+      db.prepare(`INSERT INTO slide_changes (slide_id, at) SELECT ?, ? WHERE ${ifInserted}`).bind(assetId, ctx.now, id),
+      db.prepare(`INSERT INTO audit_log (id, at, actor, action, target, details) SELECT ?, ?, ?, 'review.decide', ?, ? WHERE ${ifInserted}`)
+        .bind(newId('aud'), ctx.now, `reviewer:${r.id}`, assetId, JSON.stringify({ decision, decision_id: id }), id),
     ]);
+    if (!res[0].meta.changes) {
+      const cur = await assetState(ctx, assetId);
+      throw new ApiError(409, 'conflict', 'Someone already decided this photo', { review_state: cur?.review_state });
+    }
     const st = await assetState(ctx, assetId);
     return json({ id, decision, created_at: ctx.now, ...st }, 201);
   });

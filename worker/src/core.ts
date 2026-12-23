@@ -141,12 +141,28 @@ export async function idempotent(ctx: Ctx, actorKey: string, fn: () => Promise<R
   if (!raw) return fn();
   if (raw.length > 100) throw new ApiError(400, 'bad_request', 'Idempotency-Key too long');
   const key = await sha256Hex(`${ctx.req.method} ${ctx.url.pathname} ${actorKey} ${raw}`);
-  const prior = await ctx.env.DB.prepare('SELECT status, body FROM idempotency WHERE key = ?').bind(key).first<{ status: number; body: string }>();
-  if (prior) return new Response(prior.body, { status: prior.status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Idempotent-Replay': 'true', 'Cache-Control': 'no-store' } });
-  const res = await fn();
+  const db = ctx.env.DB;
+  // Claim the key atomically before doing any work; status 0 means "in progress".
+  const claim = await db.prepare("INSERT OR IGNORE INTO idempotency (key, status, body, created_at) VALUES (?, 0, '', ?)").bind(key, ctx.now).run();
+  if (!claim.meta.changes) {
+    const prior = await db.prepare('SELECT status, body FROM idempotency WHERE key = ?').bind(key).first<{ status: number; body: string }>();
+    if (prior && prior.status > 0) {
+      return new Response(prior.body, { status: prior.status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Idempotent-Replay': 'true', 'Cache-Control': 'no-store' } });
+    }
+    throw new ApiError(409, 'conflict', 'The same request is still being processed; retry shortly', { retry_after: 1 }, { 'Retry-After': '1' });
+  }
+  let res: Response;
+  try {
+    res = await fn();
+  } catch (e) {
+    await db.prepare('DELETE FROM idempotency WHERE key = ? AND status = 0').bind(key).run();
+    throw e;
+  }
   if (res.ok) {
     const body = await res.clone().text();
-    await ctx.env.DB.prepare('INSERT OR IGNORE INTO idempotency (key, status, body, created_at) VALUES (?, ?, ?, ?)').bind(key, res.status, body, ctx.now).run();
+    await db.prepare('UPDATE idempotency SET status = ?, body = ? WHERE key = ?').bind(res.status, body, key).run();
+  } else {
+    await db.prepare('DELETE FROM idempotency WHERE key = ? AND status = 0').bind(key).run();
   }
   return res;
 }
