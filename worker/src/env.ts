@@ -4,6 +4,8 @@ export interface Env {
   MEDIA?: R2Bucket;
   ASSETS: Fetcher;
   ENVIRONMENT?: string;
+  /** Public Facebook or YouTube video URL for the service page. */
+  MEMORIAL_VIDEO_URL?: string;
   /** Public origin used in share/invite links, e.g. https://markseverson.net */
   PUBLIC_ORIGIN?: string;
   /** Cloudflare Access team domain, e.g. myteam.cloudflareaccess.com */
