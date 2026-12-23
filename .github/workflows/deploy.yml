@@ -32,6 +32,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - name: Build the memorial frontend into the Worker assets
+        if: hashFiles('web/package.json') != ''
         working-directory: web
         env:
           CLOUDFLARE_API_TOKEN: ''
