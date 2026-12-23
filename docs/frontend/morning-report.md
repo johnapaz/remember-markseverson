@@ -1,5 +1,7 @@
 # Frontend morning report, December 23, 2026
 
+> **Historical report:** Superseded by the production cutover. The live site uses `remember-mark-platform`; see the [backend audit](../platform/backend-audit-2026-12-23.md). Do not follow the outdated deployment recommendations below.
+
 ## 1. What is working
 
 All seven pages: home, memories, share, music, slideshow, reviewer and admin. They run on Duet's backend (PR #1) in a local test, and also with no backend at all.
