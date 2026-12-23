@@ -4,7 +4,7 @@ import {
   ApiError, b64url, b64urlDecode, bad, bool, cleanHttpsUrl, cleanText, forbidden, intParam, json, newId, notFound, randomToken, readJson, sha256Hex,
 } from './http.ts';
 import {
-  type Admin, auditStmt, changeStmt, DEFAULT_SETTINGS, getSettings, idempotent, normalizeCode, rateLimit, requireAdmin,
+  type Admin, auditStmt, changeStmt, DEFAULT_SETTINGS, getSettings, idempotent, keyedHash, normalizeCode, rateLimit, requireAdmin,
   requireGuest, requireReviewer, requireVisitor, settingStatements, softLimit, validateSettingsPatch, verifyMediaSig,
 } from './core.ts';
 import { IMAGE_MIMES, VIDEO_MIMES, dimensions, sniff, stripMetadata } from './media.ts';
@@ -96,6 +96,55 @@ function parseOffset(c: string | null): number {
   if (!m) throw bad('invalid cursor', 'cursor');
   return Number(m[1]);
 }
+
+// =====================================================================
+// First-party visit analytics (aggregate only; no raw IPs or profile details)
+// =====================================================================
+
+const ANALYTICS_PAGES = new Set(['/', '/memories', '/guestbook', '/share', '/music', '/slideshow']);
+function analyticsDay(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(iso));
+  const get = (name: string) => parts.find((p) => p.type === name)?.value || '';
+  return [get('year'), get('month'), get('day')].join('-');
+}
+
+route('POST', '/api/v1/analytics/visit', async (ctx) => {
+  const b = await readJson(ctx.req);
+  const page = typeof b.page === 'string' ? b.page : '';
+  if (!ANALYTICS_PAGES.has(page)) throw bad('Unknown page');
+  if (page !== '/') await requireGuest(ctx);
+  const visitor = requireVisitor(ctx);
+  await rateLimit(ctx.env, `visit:${visitor}`, 90, 60);
+  await rateLimit(ctx.env, `visit-ip:${ctx.ipHash}`, 1500, 60);
+  const day = analyticsDay(ctx.now);
+  // Rotate the anonymous identifier daily; do not connect a person's visits across different days.
+  const hash = await keyedHash(ctx.env, `analytics:${day}:${visitor}`);
+  await ctx.env.DB.prepare('INSERT INTO analytics_daily (day,page,browser_hash,views) VALUES (?,?,?,1) ON CONFLICT(day,page,browser_hash) DO UPDATE SET views=views+1').bind(day,page,hash).run();
+  return json({ ok: true });
+});
+
+route('GET', '/api/v1/admin/analytics', async (ctx) => {
+  await requireAdmin(ctx);
+  const day = analyticsDay(ctx.now);
+  // Keep only the last 30 days of browser-level aggregates.
+  const minDay = analyticsDay(new Date(Date.parse(ctx.now) - 29 * 86400000).toISOString());
+  const db = ctx.env.DB;
+  await db.prepare('DELETE FROM analytics_daily WHERE day < ?').bind(minDay).run();
+  const [totals, today, pages, daily, engagement] = await db.batch([
+    db.prepare('SELECT COALESCE(SUM(views),0) AS pageviews FROM analytics_daily'),
+    db.prepare('SELECT COALESCE(SUM(views),0) AS pageviews, COUNT(DISTINCT browser_hash) AS browsers FROM analytics_daily WHERE day = ?').bind(day),
+    db.prepare('SELECT page, SUM(views) AS pageviews FROM analytics_daily GROUP BY page ORDER BY pageviews DESC, page'),
+    db.prepare('SELECT day, SUM(views) AS pageviews, COUNT(DISTINCT browser_hash) AS browsers FROM analytics_daily GROUP BY day ORDER BY day DESC'),
+    db.prepare(`SELECT
+      (SELECT COUNT(*) FROM contributions WHERE status = 'live' AND asset_id IS NULL AND memory_text IS NOT NULL) AS guestbook_entries,
+      (SELECT COUNT(*) FROM contributions WHERE status = 'live' AND asset_id IS NOT NULL) AS guest_photos,
+      (SELECT COUNT(*) FROM songs WHERE hidden = 0) AS song_suggestions,
+      (SELECT COUNT(*) FROM reactions WHERE kind = 'love') AS hearts,
+      (SELECT COUNT(*) FROM reactions WHERE kind = 'moved') AS tears,
+      (SELECT COUNT(*) FROM removal_requests WHERE status = 'open') AS removal_requests`),
+  ]);
+  return json({ day, pageviews: (totals.results[0] as any).pageviews, today: today.results[0], pages: pages.results, daily: daily.results, engagement: engagement.results[0] });
+});
 
 // =====================================================================
 // Reactions and removal requests
