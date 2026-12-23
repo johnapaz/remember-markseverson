@@ -44,6 +44,10 @@ export function Home() {
             <Link to="/share" class="button big">
               Share a photo or memory
             </Link>
+            <Link to="/guestbook" class="path">
+              <strong>Sign the guest book</strong>
+              <span>Leave a message for Mark’s family</span>
+            </Link>
             <Link to="/music" class="path">
               <strong>Suggest a song</strong>
               <span>What song makes you think of Mark?</span>
