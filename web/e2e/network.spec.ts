@@ -304,3 +304,44 @@ test('music automatically fills a pasted link, blocks premature saving, supports
   await expect(page.getByRole('button', { name: 'Add song', exact:true })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('music search lets guests pick across searches and retry only unsaved choices', async ({ page }) => {
+  const first = { id:'1', title:'First song', artist:'First artist', link:'https://music.apple.com/us/song/1' };
+  const second = { id:'2', title:'Second song', artist:'Second artist', link:'https://music.apple.com/us/song/2' };
+  const posted: { id: string; key: string }[] = [];
+  let fail = true;
+  await api(page, (r, path, url) => {
+    if (path === '/public/config') return json(r, config);
+    if (path === '/session/check') return json(r, { ok: true });
+    if (path === '/analytics/visit') return json(r, { ok: true });
+    if (path === '/songs/search') return json(r, { tracks: url.searchParams.get('q') === 'first' ? [first] : [second] });
+    if (path === '/songs' && r.request().method() === 'POST') {
+      const body = r.request().postDataJSON(), key = r.request().headers()['idempotency-key'];
+      posted.push({ id: body.title, key });
+      if (body.title === second.title && fail) { fail = false; return refuse(r, 'server', 503); }
+      return json(r, { id: body.title, ...body, created_at:'2026-12-23T00:00:00Z' }, 201);
+    }
+    if (path === '/songs') return json(r, { groups: [] });
+    return refuse(r, 'not_found', 404);
+  });
+  await page.setViewportSize({ width:320, height:640 });
+  await page.goto('/music');
+  await page.getByLabel('Song or artist').fill('first');
+  await page.getByRole('button', { name:'Search', exact:true }).click();
+  await page.getByRole('button', { name:'First song First artist' }).click();
+  await page.getByLabel('Song or artist').fill('second');
+  await page.getByRole('button', { name:'Search', exact:true }).click();
+  await page.getByRole('button', { name:'Second song Second artist' }).click();
+  await expect(page.getByRole('heading', { name:'2 songs selected' })).toBeVisible();
+  await page.getByRole('button', { name:'Add 2 songs' }).click();
+  await expect(page.getByRole('heading', { name:'1 song selected' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('remaining selections');
+  await page.getByRole('button', { name:'Add 1 song' }).click();
+  await expect(page.getByRole('status').filter({ hasText:'1 song added. Thank you!' })).toBeVisible();
+  expect(posted.map((x) => x.id)).toEqual(['First song','Second song','Second song']);
+  expect(posted[1].key).toBe(posted[2].key);
+  expect(posted[0].key).not.toBe(posted[1].key);
+  await expect(page.getByRole('link', { name:'Listen on Apple Music: First song' })).toBeVisible();
+  await expect(page.getByRole('link', { name:'Listen on Apple Music: Second song' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
