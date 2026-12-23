@@ -7,7 +7,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "seed:dev": "node scripts/seed-dev.mjs",
     "typecheck": "tsc --noEmit",
-    "test:unit": "node --experimental-strip-types --test worker/test/*.test.ts",
+    "test:unit": "node --experimental-transform-types --test worker/test/*.test.ts",
     "test:e2e": "node scripts/e2e.mjs",
     "check": "npm run typecheck && npm run test:unit"
   },

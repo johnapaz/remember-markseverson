@@ -63,6 +63,49 @@ route('GET', '/api/v1/public/config', async (ctx) => {
   });
 });
 
+// Public invitation: write-only, reviewed before publication. Never grants guest access.
+route('POST', '/api/v1/public/join', async (ctx) => {
+  const settings = await getSettings(ctx);
+  if (settings.site_mode === 'holding') throw new ApiError(404, 'site_not_open', 'The site is not open yet');
+  if (settings.site_mode !== 'open') throw new ApiError(409, 'contributions_closed', 'New submissions are paused');
+  const v = requireVisitor(ctx);
+  return idempotent(ctx, v, async () => {
+    await rateLimit(ctx.env, `public-join:${v}`, 10, 600);
+    await rateLimit(ctx.env, `public-join-ip:${ctx.ipHash}`, 30, 600);
+    const b = await readJson(ctx.req, 16 * 1024);
+    const name = cleanText(b.name, 'name', 80, { singleLine: true });
+    if (b.kind === 'message') {
+      if (!settings.contributions_open) throw new ApiError(409, 'contributions_closed', 'Guestbook submissions are paused');
+      const memory = cleanText(b.message, 'message', 4000, { required: true });
+      const id = newId('con');
+      await ctx.env.DB.batch([
+        ctx.env.DB.prepare("INSERT INTO contributions (id, status, display_name, memory_text, visitor_hash, ip_hash, created_at, updated_at) VALUES (?, 'pending', ?, ?, ?, ?, ?, ?)")
+          .bind(id, name, memory, v, ctx.ipHash, ctx.now, ctx.now),
+        auditStmt(ctx.env, `public:${v.slice(0, 12)}`, 'contribution.create', id, { status: 'pending', source: 'public_join' }, ctx.now),
+      ]);
+      return json({ accepted: true }, 201);
+    }
+    if (b.kind === 'song') {
+      if (!settings.songs_open) throw new ApiError(409, 'contributions_closed', 'Song suggestions are paused');
+      const title = cleanText(b.title, 'title', 200, { singleLine: true });
+      const artist = cleanText(b.artist, 'artist', 200, { singleLine: true });
+      const url = cleanHttpsUrl(b.url, 'url');
+      if (!title && !artist && !url) throw bad('Add a song title, artist, or music link', 'title');
+      if (url && !musicTarget(url) && !/^https:\/\/spotify\.link\/[A-Za-z0-9_-]+$/.test(url)) throw bad('Use a YouTube, Spotify or Apple Music song link', 'url');
+      const story = cleanText(b.story, 'story', 2000);
+      const id = newId('sng');
+      const group = title || artist ? songGroupKey(artist, title) : 'link:' + (musicTarget(url!)?.url || url);
+      await ctx.env.DB.batch([
+        ctx.env.DB.prepare('INSERT INTO songs (id, title, artist, url, contributor_name, story, group_key, visitor_hash, created_at, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
+          .bind(id, title, artist, url, name, story, group, v, ctx.now),
+        auditStmt(ctx.env, `public:${v.slice(0, 12)}`, 'song.create', id, { hidden: true, source: 'public_join' }, ctx.now),
+      ]);
+      return json({ accepted: true }, 201);
+    }
+    throw bad('Choose a guestbook message or song', 'kind');
+  });
+});
+
 function slideSettings(s: typeof DEFAULT_SETTINGS) {
   return {
     slide_duration_ms: s.slide_duration_ms,
