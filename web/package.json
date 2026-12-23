@@ -1,0 +1,28 @@
+{
+  "name": "remember-markseverson-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode standalone",
+    "dev:api": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:platform": "tsc --noEmit && vite build --outDir ../public --emptyOutDir false",
+    "build:standalone": "tsc --noEmit && vite build --mode standalone --outDir dist-local",
+    "preview": "vite preview --outDir dist-local --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:e2e": "npm run build && npm run build:standalone && playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource-variable/besley": "^5.3.1",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}
