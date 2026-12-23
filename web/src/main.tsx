@@ -9,13 +9,14 @@ import { Home } from './pages/home.tsx';
 import { Memories } from './pages/memories.tsx';
 import { Music } from './pages/music.tsx';
 import { Guestbook } from './pages/guestbook.tsx';
+import { Join } from './pages/join.tsx';
 import { Share } from './pages/share.tsx';
 import { store } from './lib/id.ts';
 import { GuestGate } from './ui/guest-gate.tsx';
 import { Page, Problem } from './ui/shell.tsx';
 
 const PAGES: Record<string, ComponentType> = {
-  '/': Home, '/memories': Memories, '/share': Share, '/music': Music, '/guestbook': Guestbook,
+  '/': Home, '/memories': Memories, '/share': Share, '/music': Music, '/guestbook': Guestbook, '/join': Join,
 };
 // Guests on phones never download these.
 const LAZY: Record<string, () => Promise<ComponentType>> = {
