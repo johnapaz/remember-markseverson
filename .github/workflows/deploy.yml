@@ -31,6 +31,12 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
+      - name: Build the memorial frontend into the Worker assets
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ''
+          ADMIN_EMAILS: ''
+        run: npm ci && npm run build:platform
       - name: Check token is present
         run: test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add the CLOUDFLARE_API_TOKEN repository secret first"; exit 1; }
       - name: Provision D1, R2 and Access (idempotent)
