@@ -181,11 +181,21 @@ export function normalizeCode(code: string): string {
 export async function checkEventCode(ctx: Ctx): Promise<boolean> {
   const code = ctx.req.headers.get('X-Event-Code') || ctx.url.searchParams.get('code');
   if (!code) return false;
+  const bucket = `codefail:${ctx.ipHash}`;
+  const now = Math.floor(Date.now() / 1000);
+  const start = now - now % 600;
+  const attempts = await ctx.env.DB.prepare(
+    'SELECT count FROM rate_limits WHERE bucket = ? AND window_start = ?'
+  ).bind(bucket, start).first<{ count: number }>();
+  if (attempts && attempts.count >= 20) {
+    const retry = start + 600 - now;
+    throw new ApiError(429, 'rate_limited', 'Too many requests, please wait a moment', { retry_after: retry }, { 'Retry-After': String(retry) });
+  }
   const row = await ctx.env.DB.prepare("SELECT value FROM secrets WHERE name = 'event_code_hash'").first<{ value: string }>();
   if (!row) return false;
   const h = await sha256Hex(`event:${normalizeCode(code)}`);
   if (timingSafeEqual(h, row.value)) return true;
-  await rateLimit(ctx.env, `codefail:${ctx.ipHash}`, 20, 600);
+  await rateLimit(ctx.env, bucket, 20, 600);
   return false;
 }
 
