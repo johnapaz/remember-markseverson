@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = {
   event_mode: 'pre_event' as 'pre_event' | 'live' | 'post_event',
   contributions_open: false,
   auto_publish: true,
+  show_unreviewed_imports: false,
   songs_open: true,
   reactions_open: true,
   live_priority_seconds: 300,
