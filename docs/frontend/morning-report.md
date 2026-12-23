@@ -28,6 +28,7 @@ Not tested: physical phones, a real television, the venue's network, HEIC photog
 
 ## 5. What needs the owner
 
-1. **Choose one system.** markseverson.net currently serves Codex's separate version (PR #2). Duet's backend (PR #1) uses the same Worker name, domain and database name, so deploying it replaces Codex's site. The two store data differently: anything guests or reviewers have already added there would need moving first.
-2. **Upload limits.** Duet's backend accepts 40 photographs every 10 minutes from one Wi-Fi network. That is too low for a room full of people. The request is with Duet.
-3. **Confirm the words** on the homepage, in `web/src/content.ts`.
+1. **Choose one system.** markseverson.net currently serves Codex's separate version (PR #2), with its own database and API. This frontend runs on Duet's backend (PR #1), not on Codex's. Recommended: Duet's backend with this frontend. It is the pairing that was tested together, and it covers the brief. Photographs, songs or reviews already added on the live site would need moving before any switch.
+2. **Allow Duet to deploy.** Its workflow needs two GitHub secrets, `CLOUDFLARE_API_TOKEN` and `ADMIN_EMAILS` (steps in `docs/platform/README.md` on `duet/platform`). It deploys to platform.markseverson.net and leaves the live site alone unless told otherwise, so this can be tried safely.
+3. **Upload limits.** Duet's backend accepts 40 photographs every 10 minutes from one Wi-Fi network. That is too low for a room full of people. The request is with Duet.
+4. **Confirm the words** on the homepage, in `web/src/content.ts`.
