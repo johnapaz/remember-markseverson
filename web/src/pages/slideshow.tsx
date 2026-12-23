@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { content } from '../content.ts';
 import { data } from '../data/index.ts';
-import type { ReactionType } from '../data/types.ts';
+import { explain, type Photo, type ReactionType } from '../data/types.ts';
 import { useTitle } from '../lib/hooks.ts';
 import { useRoute } from '../lib/router.tsx';
 import { SlideshowEngine, type EngineState, type Slide } from '../lib/slideshow-engine.ts';
@@ -24,6 +24,11 @@ export function Slideshow() {
   const engine = useRef<SlideshowEngine | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const hideControls = useRef(0);
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const [photoActions, setPhotoActions] = useState<Record<string, Photo['mine']>>({});
+  const [busyPhoto, setBusyPhoto] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const [feedback, setFeedback] = useState<{ id: string; message: string } | null>(null);
 
   useEffect(() => {
     let key = 0;
@@ -110,9 +115,40 @@ export function Slideshow() {
   }, []);
 
   const current = burst.filter((b) => b.photoId === slide?.id);
+  const currentPhoto = slide?.kind === 'photo' ? slide.photo : null;
+  const mine = currentPhoto ? (photoActions[currentPhoto.id] ?? currentPhoto.mine) : null;
+
+  // Capture the exact photo at the moment of the tap, even if the slideshow advances during the request.
+  async function act(photo: Photo, action: ReactionType | 'removal') {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const prev = photoActions[photo.id] ?? photo.mine;
+    const on = !prev[action];
+    setBusyPhoto(photo.id);
+    setFeedback(null);
+    try {
+      let next: Photo['mine'];
+      if (action === 'removal') {
+        if (on) await data().requestRemoval(photo.id);
+        else await data().cancelRemoval(photo.id);
+        next = { ...prev, removal: on };
+      } else {
+        next = (await data().react(photo.id, action, on)).mine;
+      }
+      setPhotoActions((old) => ({ ...old, [photo.id]: next }));
+      setFeedback({ id: photo.id, message: action === 'removal'
+        ? (on ? 'Removal requested privately.' : 'Removal request withdrawn.')
+        : (on ? (action === 'love' ? 'Heart sent.' : 'Tear sent.') : 'Reaction removed.') });
+    } catch (e) {
+      setFeedback({ id: photo.id, message: explain(e) });
+    } finally {
+      inFlight.current = false;
+      setBusyPhoto(null);
+    }
+  }
 
   return (
-    <main ref={root} class={controls ? 'show show-awake' : 'show'} onPointerMove={(e) => e.movementX || e.movementY ? reveal() : undefined} onPointerDown={reveal} onDblClick={fullscreen}>
+    <main ref={root} class={controls ? 'show show-awake' : 'show'} onPointerMove={(e) => e.movementX || e.movementY ? reveal() : undefined} onPointerDown={reveal} onDblClick={(e) => { if (!(e.target as Element).closest('button')) fullscreen(); }}>
       <h1 class="sr">Slideshow in memory of {content.name}</h1>
       {!layers.length && (
         <div class="show-rest">
@@ -130,14 +166,24 @@ export function Slideshow() {
           ))}
         </div>
       )}
-      <div class="show-controls" inert={!controls}>
-        <button type="button" onClick={() => engine.current?.previous()}>Back</button>
-        <button type="button" onClick={() => engine.current?.togglePause()}>{state?.paused ? 'Play' : 'Pause'}</button>
-        <button type="button" onClick={() => engine.current?.next()}>Next</button>
-        {document.fullscreenEnabled && <button type="button" onClick={fullscreen}>Fullscreen</button>}
-        <button type="button" onClick={() => setShowReactions((v) => !v)} aria-pressed={showReactions}>Reactions</button>
-        <button type="button" onClick={() => engine.current?.hideHere()}>Hide this one</button>
-        {state && !state.online && <span role="status">No connection. Showing what has already loaded.</span>}
+      <div class={`show-controls${touch ? ' show-touch' : ''}`}>
+        <div class="show-playback" inert={!controls}>
+          <button type="button" onClick={() => engine.current?.previous()}>Back</button>
+          <button type="button" onClick={() => engine.current?.togglePause()}>{state?.paused ? 'Play' : 'Pause'}</button>
+          <button type="button" onClick={() => engine.current?.next()}>Next</button>
+          {document.fullscreenEnabled && <button type="button" onClick={fullscreen}>Fullscreen</button>}
+          <button type="button" onClick={() => setShowReactions((v) => !v)} aria-pressed={showReactions}>Show reactions</button>
+          <button type="button" onClick={() => engine.current?.hideHere()}>Hide on this device</button>
+          {state && !state.online && <span role="status">No connection. Showing what has already loaded.</span>}
+        </div>
+        {currentPhoto && mine && (
+          <div class="show-photo-actions" inert={!touch && !controls} aria-label="React to this photo">
+            <button type="button" aria-pressed={mine.love} disabled={busyPhoto !== null} onClick={() => void act(currentPhoto, 'love')}>❤️ Love</button>
+            <button type="button" aria-pressed={mine.moved} disabled={busyPhoto !== null} onClick={() => void act(currentPhoto, 'moved')}>😢 Moved</button>
+            <button type="button" aria-pressed={mine.removal} disabled={busyPhoto !== null} onClick={() => void act(currentPhoto, 'removal')}>❌ {mine.removal ? 'Undo request' : 'Remove?'}</button>
+            <span class="show-action-status" role="status">{feedback?.id === currentPhoto.id ? feedback.message : ''}</span>
+          </div>
+        )}
       </div>
     </main>
   );

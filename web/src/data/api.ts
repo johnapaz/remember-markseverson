@@ -1,7 +1,8 @@
 import { content } from '../content.ts';
+import { browserSongMetadata } from '../lib/song-lookup.ts';
 import { store, visitorId } from '../lib/id.ts';
 import {
-  DataError, type AdminItem, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
+  DataError, type AdminItem, type Analytics, type DataAdapter, type Decision, type ErrorCode, type Feed, type Memory, type Photo,
   type RemovalRequest, type Settings, type Song,
 } from './types.ts';
 
@@ -256,6 +257,8 @@ export function createApiAdapter(base: string): DataAdapter {
     },
 
     settings,
+    recordVisit: async (page) => { await call('POST', '/analytics/visit', { page }); },
+    analytics: () => call<Analytics>('GET', '/admin/analytics'),
     photos: (cursor) => sift('all', onlyPhotos, cursor),
     async recentPhotos() {
       const shared = await sift('recent', onlyPhotos);
@@ -306,6 +309,13 @@ export function createApiAdapter(base: string): DataAdapter {
       form.set('memory_text', text);
       if (by) form.set('display_name', by);
       return { live: (await submit(form, clientId, () => {})).status === 'live' };
+    },
+    async lookupSong(url) {
+      const [server, browser] = await Promise.all([
+        call<{ title?: string; artist?: string }>('POST', '/songs/lookup', { url }, {}, 6500).catch(() => ({} as { title?: string; artist?: string })),
+        browserSongMetadata(url),
+      ]);
+      return { title: server.title || browser.title, artist: server.artist || browser.artist };
     },
     addSong: async ({ clientId, title, artist, link, by, story }) =>
       toSong(await call<ApiSong>('POST', '/songs', { title, artist, url: link, contributor_name: by, story }, once(clientId))),

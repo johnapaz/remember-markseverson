@@ -4,10 +4,11 @@ import {
   ApiError, b64url, b64urlDecode, bad, bool, cleanHttpsUrl, cleanText, forbidden, intParam, json, newId, notFound, randomToken, readJson, sha256Hex,
 } from './http.ts';
 import {
-  type Admin, auditStmt, changeStmt, DEFAULT_SETTINGS, getSettings, idempotent, normalizeCode, rateLimit, requireAdmin,
+  type Admin, auditStmt, changeStmt, DEFAULT_SETTINGS, getSettings, idempotent, keyedHash, normalizeCode, rateLimit, requireAdmin,
   requireGuest, requireReviewer, requireVisitor, settingStatements, softLimit, validateSettingsPatch, verifyMediaSig,
 } from './core.ts';
 import { IMAGE_MIMES, VIDEO_MIMES, dimensions, sniff, stripMetadata } from './media.ts';
+import { lookupSong, musicTarget } from './music.ts';
 import { D1_MAX_FILE, mediaStore } from './storage.ts';
 import { type AssetRow, derivativesFor, eligibleSlides, imageFor, publicSlide, servable, summary, WEB_MIMES } from './slides.ts';
 
@@ -77,12 +78,12 @@ route('POST', '/api/v1/session/check', async (ctx) => {
 });
 
 route('GET', '/api/v1/gallery', async (ctx) => {
-  await requireGuest(ctx);
+  const { settings } = await requireGuest(ctx);
   const limit = intParam(ctx.url.searchParams.get('limit'), 50, 1, 100);
   const filter = ctx.url.searchParams.get('filter') || 'all';
   if (!['all', 'favorites', 'recent'].includes(filter)) throw bad('filter must be all, favorites or recent', 'filter');
   const offset = parseOffset(ctx.url.searchParams.get('cursor'));
-  let slides = await eligibleSlides(ctx.env, ctx.visitorHash);
+  let slides = await eligibleSlides(ctx.env, ctx.visitorHash, undefined, settings.show_unreviewed_imports);
   if (filter === 'favorites') slides = slides.filter((s) => s.favorite);
   if (filter === 'recent') slides = slides.filter((s) => s.target_type === 'contribution').sort((a, b) => b.created_at.localeCompare(a.created_at));
   else slides.sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
@@ -98,12 +99,62 @@ function parseOffset(c: string | null): number {
 }
 
 // =====================================================================
+// First-party visit analytics (aggregate only; no raw IPs or profile details)
+// =====================================================================
+
+const ANALYTICS_PAGES = new Set(['/', '/memories', '/guestbook', '/share', '/music', '/slideshow']);
+function analyticsDay(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(iso));
+  const get = (name: string) => parts.find((p) => p.type === name)?.value || '';
+  return [get('year'), get('month'), get('day')].join('-');
+}
+
+route('POST', '/api/v1/analytics/visit', async (ctx) => {
+  const b = await readJson(ctx.req);
+  const page = typeof b.page === 'string' ? b.page : '';
+  if (!ANALYTICS_PAGES.has(page)) throw bad('Unknown page');
+  if (page !== '/') await requireGuest(ctx);
+  const visitor = requireVisitor(ctx);
+  await rateLimit(ctx.env, `visit:${visitor}`, 90, 60);
+  await rateLimit(ctx.env, `visit-ip:${ctx.ipHash}`, 1500, 60);
+  const day = analyticsDay(ctx.now);
+  // Rotate the anonymous identifier daily; do not connect a person's visits across different days.
+  const hash = await keyedHash(ctx.env, `analytics:${day}:${visitor}`);
+  await ctx.env.DB.prepare('INSERT INTO analytics_daily (day,page,browser_hash,views) VALUES (?,?,?,1) ON CONFLICT(day,page,browser_hash) DO UPDATE SET views=views+1').bind(day,page,hash).run();
+  return json({ ok: true });
+});
+
+route('GET', '/api/v1/admin/analytics', async (ctx) => {
+  await requireAdmin(ctx);
+  const day = analyticsDay(ctx.now);
+  // Keep only the last 30 days of browser-level aggregates.
+  const minDay = analyticsDay(new Date(Date.parse(ctx.now) - 29 * 86400000).toISOString());
+  const db = ctx.env.DB;
+  await db.prepare('DELETE FROM analytics_daily WHERE day < ?').bind(minDay).run();
+  const [totals, today, pages, daily, engagement] = await db.batch([
+    db.prepare('SELECT COALESCE(SUM(views),0) AS pageviews FROM analytics_daily'),
+    db.prepare('SELECT COALESCE(SUM(views),0) AS pageviews, COUNT(DISTINCT browser_hash) AS browsers FROM analytics_daily WHERE day = ?').bind(day),
+    db.prepare('SELECT page, SUM(views) AS pageviews FROM analytics_daily GROUP BY page ORDER BY pageviews DESC, page'),
+    db.prepare('SELECT day, SUM(views) AS pageviews, COUNT(DISTINCT browser_hash) AS browsers FROM analytics_daily GROUP BY day ORDER BY day DESC'),
+    db.prepare(`SELECT
+      (SELECT COUNT(*) FROM contributions WHERE status = 'live' AND asset_id IS NULL AND memory_text IS NOT NULL) AS guestbook_entries,
+      (SELECT COUNT(*) FROM contributions WHERE status = 'live' AND asset_id IS NOT NULL) AS guest_photos,
+      (SELECT COUNT(*) FROM songs WHERE hidden = 0) AS song_suggestions,
+      (SELECT COUNT(*) FROM reactions WHERE kind = 'love') AS hearts,
+      (SELECT COUNT(*) FROM reactions WHERE kind = 'moved') AS tears,
+      (SELECT COUNT(*) FROM removal_requests WHERE status = 'open') AS removal_requests`),
+  ]);
+  return json({ day, pageviews: (totals.results[0] as any).pageviews, today: today.results[0], pages: pages.results, daily: daily.results, engagement: engagement.results[0] });
+});
+
+// =====================================================================
 // Reactions and removal requests
 // =====================================================================
 
 async function assertPublicTarget(ctx: Ctx, type: string, id: string) {
   if (type === 'asset') {
-    const r = await ctx.env.DB.prepare(`SELECT 1 AS x FROM assets WHERE id = ? AND origin = 'import' AND review_state = 'approved' AND visibility = 'visible'`).bind(id).first();
+    const s = await getSettings(ctx);
+    const r = await ctx.env.DB.prepare(`SELECT 1 AS x FROM assets WHERE id = ? AND origin = 'import' AND review_state != 'set_aside' AND (? OR review_state = 'approved') AND visibility = 'visible'`).bind(id, s.show_unreviewed_imports ? 1 : 0).first();
     if (!r) throw notFound('No such photo');
   } else if (type === 'contribution') {
     const r = await ctx.env.DB.prepare(`SELECT 1 AS x FROM contributions c LEFT JOIN assets a ON a.id = c.asset_id WHERE c.id = ? AND c.status = 'live' AND (c.asset_id IS NULL OR a.visibility = 'visible')`).bind(id).first();
@@ -307,7 +358,7 @@ route('GET', '/api/v1/slideshow', async (ctx) => {
     const rows = await ctx.env.DB.prepare('SELECT DISTINCT slide_id FROM slide_changes WHERE seq > ? AND seq <= ? LIMIT 1001').bind(n, maxSeq).all<{ slide_id: string }>();
     if (rows.results.length > 1000) return json({ mode: 'changes', upserts: [], removed: [], changes_cursor: `c_${maxSeq}`, reset: true, ...base });
     const ids = new Set(rows.results.map((r) => r.slide_id));
-    const slides = await eligibleSlides(ctx.env, null, ids);
+    const slides = await eligibleSlides(ctx.env, ctx.visitorHash, ids, settings.show_unreviewed_imports);
     const present = new Set(slides.map((s) => s.id));
     return json({ mode: 'changes', upserts: slides.map(publicSlide), removed: [...ids].filter((i) => !present.has(i)), changes_cursor: `c_${maxSeq}`, reset: false, ...base });
   }
@@ -323,7 +374,7 @@ route('GET', '/api/v1/slideshow', async (ctx) => {
     seq = Math.min(Number(m[1]), maxSeq);
     try { after = new TextDecoder().decode(b64urlDecode(m[2])); } catch { throw bad('invalid cursor', 'cursor'); }
   }
-  const all = (await eligibleSlides(ctx.env, null)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
+  const all = (await eligibleSlides(ctx.env, ctx.visitorHash, undefined, settings.show_unreviewed_imports)).sort((a, b) => (a._sort! < b._sort! ? -1 : 1));
   const rest = after === null ? all : all.filter((s) => s._sort! > after!);
   const pageSlides = rest.slice(0, limit);
   const last = pageSlides[pageSlides.length - 1];
@@ -345,6 +396,22 @@ export function songGroupKey(artist: string | null, title: string | null): strin
   return `${n(artist)}|${n(title)}`;
 }
 
+route('POST', '/api/v1/songs/lookup', async (ctx) => {
+  await requireGuest(ctx);
+  await rateLimit(ctx.env, `songlookup:${ctx.ipHash}`, 60, 600);
+  const b = await readJson(ctx.req);
+  const url = cleanHttpsUrl(b.url, 'url');
+  if (!url) return json({});
+  const target = musicTarget(url);
+  if (target?.id) {
+    // Reuse already identified tracks, matching exact provider and ID rather than arbitrary text.
+    const known = await ctx.env.DB.prepare('SELECT title, artist, url FROM songs WHERE hidden = 0 AND url LIKE ? AND title IS NOT NULL ORDER BY created_at LIMIT 30').bind('%' + target.id + '%').all<{ title: string; artist: string | null; url: string }>();
+    const match = known.results.find((s) => { const other = musicTarget(s.url); return other?.provider === target.provider && other.id === target.id; });
+    if (match?.title && match.artist) return json({ title: match.title, artist: match.artist });
+  }
+  return json(await lookupSong(url));
+});
+
 route('POST', '/api/v1/songs', async (ctx) => {
   const { admin, settings } = await requireGuest(ctx, { write: true });
   if (!admin && !settings.songs_open) throw new ApiError(409, 'contributions_closed', 'Song suggestions are paused');
@@ -354,12 +421,14 @@ route('POST', '/api/v1/songs', async (ctx) => {
     const b = await readJson(ctx.req);
     const title = cleanText(b.title, 'title', 200, { singleLine: true });
     const artist = cleanText(b.artist, 'artist', 200, { singleLine: true });
-    if (!title && !artist) throw bad('Add a song title or an artist', 'title');
     const url = cleanHttpsUrl(b.url, 'url');
+    // A recognised link is enough even when the provider's metadata is unavailable.
+    if (!title && !artist && !url) throw bad('Add a song title, artist, or music link', 'title');
+    if (!title && !artist && url && !musicTarget(url) && !/^https:\/\/spotify\.link\/[A-Za-z0-9_-]+/.test(url)) throw bad('Use a YouTube, Spotify or Apple Music song link', 'url');
     const name = cleanText(b.contributor_name, 'contributor_name', 80, { singleLine: true });
     const story = cleanText(b.story, 'story', 2000);
     const id = newId('sng');
-    const gk = songGroupKey(artist, title);
+    const gk = title || artist ? songGroupKey(artist, title) : 'link:' + (musicTarget(url!)?.url || url);
     await ctx.env.DB.batch([
       ctx.env.DB.prepare('INSERT INTO songs (id, title, artist, url, contributor_name, story, group_key, visitor_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, title, artist, url, name, story, gk, v, ctx.now),
       auditStmt(ctx.env, admin ? admin.actor : `guest:${v.slice(0, 12)}`, 'song.create', id, null, ctx.now),
@@ -384,7 +453,8 @@ async function songGroups(ctx: Ctx, includeHidden: boolean) {
     const { hidden, ...song } = s;
     g.suggestions.push(includeHidden ? { ...song, hidden: !!hidden } : song);
   }
-  return [...groups.values()].sort((a, b) => b.count - a.count || a.first_suggested_at.localeCompare(b.first_suggested_at));
+  const opening = (g: any) => Number(g.suggestions.some((s: any) => s.id.startsWith('opening-song-')));
+  return [...groups.values()].sort((a, b) => opening(b) - opening(a) || b.count - a.count || a.first_suggested_at.localeCompare(b.first_suggested_at));
 }
 
 route('GET', '/api/v1/songs', async (ctx) => {
@@ -546,8 +616,9 @@ route('GET', '/api/v1/media/:id/:variant', async (ctx) => {
   if (variant !== 'admin') {
     if (a.visibility !== 'visible') throw notFound();
     if (variant === 'review' && a.origin !== 'import') throw notFound();
-    if ((variant === 'display' || variant === 'thumb') && !((a.origin === 'import' && a.review_state === 'approved') || (a.origin === 'guest' && a.c_status === 'live'))) throw notFound();
     const s = await getSettings(ctx);
+    const importVisible = a.origin === 'import' && (a.review_state === 'approved' || (s.show_unreviewed_imports && a.review_state !== 'set_aside'));
+    if ((variant === 'display' || variant === 'thumb') && !(importVisible || (a.origin === 'guest' && a.c_status === 'live'))) throw notFound();
     if (s.site_mode === 'holding' && (variant === 'display' || variant === 'thumb')) throw notFound();
   }
   const derivs = (await derivativesFor(ctx.env, [id])).get(id) || [];
@@ -639,7 +710,10 @@ route('GET', '/api/v1/admin/settings', async (ctx) => {
 route('PATCH', '/api/v1/admin/settings', async (ctx) => {
   const admin = await requireAdmin(ctx);
   const patch = validateSettingsPatch(await readJson(ctx.req));
-  await ctx.env.DB.batch([...settingStatements(ctx.env, patch, admin.actor, ctx.now), auditStmt(ctx.env, admin.actor, 'settings.update', null, patch, ctx.now)]);
+  const previous = await getSettings(ctx);
+  const changes = patch.show_unreviewed_imports !== undefined && patch.show_unreviewed_imports !== previous.show_unreviewed_imports
+    ? [ctx.env.DB.prepare("INSERT INTO slide_changes (slide_id, at) SELECT id, ? FROM assets WHERE origin = 'import' AND review_state IN ('unreviewed', 'unsure') AND visibility = 'visible'").bind(ctx.now)] : [];
+  await ctx.env.DB.batch([...settingStatements(ctx.env, patch, admin.actor, ctx.now), ...changes, auditStmt(ctx.env, admin.actor, 'settings.update', null, patch, ctx.now)]);
   const rows = await ctx.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
   const s: any = { ...DEFAULT_SETTINGS };
   for (const r of rows.results) if (r.key in s) s[r.key] = JSON.parse(r.value);
