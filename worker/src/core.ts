@@ -178,6 +178,9 @@ export function normalizeCode(code: string): string {
   return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+/** Wrong event codes allowed per network per 10 minutes. A whole venue can share one address. */
+const CODE_FAILURES_PER_WINDOW = 150;
+
 export async function checkEventCode(ctx: Ctx): Promise<boolean> {
   const code = ctx.req.headers.get('X-Event-Code') || ctx.url.searchParams.get('code');
   if (!code) return false;
@@ -187,7 +190,7 @@ export async function checkEventCode(ctx: Ctx): Promise<boolean> {
   const attempts = await ctx.env.DB.prepare(
     'SELECT count FROM rate_limits WHERE bucket = ? AND window_start = ?'
   ).bind(bucket, start).first<{ count: number }>();
-  if (attempts && attempts.count >= 20) {
+  if (attempts && attempts.count >= CODE_FAILURES_PER_WINDOW) {
     const retry = start + 600 - now;
     throw new ApiError(429, 'rate_limited', 'Too many requests, please wait a moment', { retry_after: retry }, { 'Retry-After': String(retry) });
   }
@@ -195,7 +198,7 @@ export async function checkEventCode(ctx: Ctx): Promise<boolean> {
   if (!row) return false;
   const h = await sha256Hex(`event:${normalizeCode(code)}`);
   if (timingSafeEqual(h, row.value)) return true;
-  await rateLimit(ctx.env, bucket, 20, 600);
+  await rateLimit(ctx.env, bucket, CODE_FAILURES_PER_WINDOW, 600);
   return false;
 }
 

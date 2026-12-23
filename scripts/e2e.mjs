@@ -411,6 +411,17 @@ void reviewerBId;
     if (x.status === 201 && x.data.status === 'live') made++;
   }
   check('30 live contributions accepted', made === 30, made);
+  {
+    // one venue Wi-Fi address, many guests: well past the old 40-per-10-minutes network cap
+    let extra = 0;
+    for (let i = 0; i < 20; i++) {
+      const g = new FormData();
+      g.append('memory_text', `Synthetic venue memory ${i}`);
+      const x = await call('POST', '/api/v1/contributions', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() }, form: g });
+      if (x.status === 201) extra++;
+    }
+    check('a full room on one network can keep contributing', extra === 20, extra);
+  }
   r = await call('POST', '/api/v1/admin/emergency-stop', { headers: ADMIN, body: { hide_live: true } });
   check('emergency stop hides a busy live lane within query limit', r.status === 200 && r.data.hidden.length >= 30, r.status === 200 ? r.data.hidden.length : r.data);
   r = await call('GET', '/api/v1/slideshow', { headers: { 'X-Event-Code': CODE, 'X-Visitor-Id': randomUUID() } });
