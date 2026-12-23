@@ -309,6 +309,7 @@ export function createApiAdapter(base: string): DataAdapter {
       if (by) form.set('display_name', by);
       return { live: (await submit(form, clientId, () => {})).status === 'live' };
     },
+    lookupSong: (url) => call('POST', '/songs/lookup', { url }, {}, 6500),
     addSong: async ({ clientId, title, artist, link, by, story }) =>
       toSong(await call<ApiSong>('POST', '/songs', { title, artist, url: link, contributor_name: by, story }, once(clientId))),
 

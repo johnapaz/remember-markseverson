@@ -242,6 +242,7 @@ export function createLocalAdapter(): DataAdapter {
           s.memories.push({ id: clientId, text, by, createdAt: new Date().toISOString(), rev: s.rev, pending: s.approveFirst });
         return { live: !s.approveFirst };
       }),
+    lookupSong: async () => ({}),
     addSong: ({ clientId, ...song }) =>
       write((s) => {
         if (s.songsPaused) throw new DataError('paused');

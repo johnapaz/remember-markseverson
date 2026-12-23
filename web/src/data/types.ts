@@ -156,6 +156,7 @@ export interface DataAdapter {
 
   uploadPhoto(photo: PhotoUpload, onProgress: (fraction: number) => void): Promise<Sent>;
   addMemory(input: { clientId: string; text: string; by?: string }): Promise<Sent>;
+  lookupSong(link: string): Promise<{ title?: string; artist?: string }>;
   addSong(input: { clientId: string } & Omit<Song, 'id' | 'createdAt'>): Promise<Song>;
 
   feed(cursor?: string): Promise<Feed>;

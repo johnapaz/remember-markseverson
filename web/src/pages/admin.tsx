@@ -110,7 +110,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
     return <main class="gate"><h1>Admin</h1>{error ? <Problem message={error} retry={refresh} /> : <p role="status">Loading…</p>}</main>;
 
   const visual = items.filter((i) => i.kind !== 'song');
-  const songs = items.filter((i) => i.kind === 'song');
+  const songs = items.filter((i) => i.kind === 'song').sort((a, b) => Number(b.id.startsWith('opening-song-')) - Number(a.id.startsWith('opening-song-')) || a.createdAt.localeCompare(b.createdAt));
   const showing = now && Date.now() - Date.parse(now.at) < 600000 ? visual.find((i) => i.id === now.id && !i.hidden) : undefined;
   const open = requests.filter((r) => !r.item.hidden);
   const waiting = visual.filter((i) => i.pending && !i.hidden && i.contributed);
@@ -236,7 +236,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
               return (
                 <li key={i.id} class={i.hidden ? 'is-hidden' : ''}>
                   <div>
-                    <strong>{[s.title, s.artist].filter(Boolean).join(', ')}</strong>
+                    <strong>{[s.title, s.artist].filter(Boolean).join(', ') || (service ? `Song on ${service.service}` : 'Song suggestion')}</strong>
                     {s.story && <p>{s.story}</p>}
                     <p class="hint">{s.by ? `Chosen by ${s.by}` : 'No name given'} {service && <a href={service.url} target="_blank" rel="noopener">{service.service}</a>}</p>
                   </div>

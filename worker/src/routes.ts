@@ -8,6 +8,7 @@ import {
   requireGuest, requireReviewer, requireVisitor, settingStatements, softLimit, validateSettingsPatch, verifyMediaSig,
 } from './core.ts';
 import { IMAGE_MIMES, VIDEO_MIMES, dimensions, sniff, stripMetadata } from './media.ts';
+import { lookupSong, musicTarget } from './music.ts';
 import { D1_MAX_FILE, mediaStore } from './storage.ts';
 import { type AssetRow, derivativesFor, eligibleSlides, imageFor, publicSlide, servable, summary, WEB_MIMES } from './slides.ts';
 
@@ -395,6 +396,14 @@ export function songGroupKey(artist: string | null, title: string | null): strin
   return `${n(artist)}|${n(title)}`;
 }
 
+route('POST', '/api/v1/songs/lookup', async (ctx) => {
+  await requireGuest(ctx);
+  await rateLimit(ctx.env, `songlookup:${ctx.ipHash}`, 60, 600);
+  const b = await readJson(ctx.req);
+  const url = cleanHttpsUrl(b.url, 'url');
+  return json(url ? await lookupSong(url) : {});
+});
+
 route('POST', '/api/v1/songs', async (ctx) => {
   const { admin, settings } = await requireGuest(ctx, { write: true });
   if (!admin && !settings.songs_open) throw new ApiError(409, 'contributions_closed', 'Song suggestions are paused');
@@ -404,12 +413,14 @@ route('POST', '/api/v1/songs', async (ctx) => {
     const b = await readJson(ctx.req);
     const title = cleanText(b.title, 'title', 200, { singleLine: true });
     const artist = cleanText(b.artist, 'artist', 200, { singleLine: true });
-    if (!title && !artist) throw bad('Add a song title or an artist', 'title');
     const url = cleanHttpsUrl(b.url, 'url');
+    // A recognised link is enough even when the provider's metadata is unavailable.
+    if (!title && !artist && !url) throw bad('Add a song title, artist, or music link', 'title');
+    if (!title && !artist && url && !musicTarget(url) && !/^https:\/\/spotify\.link\/[A-Za-z0-9_-]+/.test(url)) throw bad('Use a YouTube, Spotify or Apple Music song link', 'url');
     const name = cleanText(b.contributor_name, 'contributor_name', 80, { singleLine: true });
     const story = cleanText(b.story, 'story', 2000);
     const id = newId('sng');
-    const gk = songGroupKey(artist, title);
+    const gk = title || artist ? songGroupKey(artist, title) : 'link:' + (musicTarget(url!)?.url || url);
     await ctx.env.DB.batch([
       ctx.env.DB.prepare('INSERT INTO songs (id, title, artist, url, contributor_name, story, group_key, visitor_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, title, artist, url, name, story, gk, v, ctx.now),
       auditStmt(ctx.env, admin ? admin.actor : `guest:${v.slice(0, 12)}`, 'song.create', id, null, ctx.now),
@@ -434,7 +445,8 @@ async function songGroups(ctx: Ctx, includeHidden: boolean) {
     const { hidden, ...song } = s;
     g.suggestions.push(includeHidden ? { ...song, hidden: !!hidden } : song);
   }
-  return [...groups.values()].sort((a, b) => b.count - a.count || a.first_suggested_at.localeCompare(b.first_suggested_at));
+  const opening = (g: any) => Number(g.suggestions.some((s: any) => s.id.startsWith('opening-song-')));
+  return [...groups.values()].sort((a, b) => opening(b) - opening(a) || b.count - a.count || a.first_suggested_at.localeCompare(b.first_suggested_at));
 }
 
 route('GET', '/api/v1/songs', async (ctx) => {
