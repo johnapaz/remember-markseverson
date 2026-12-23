@@ -121,6 +121,15 @@ export interface NowShowing {
   at: string;
 }
 
+export interface Analytics {
+  day: string;
+  pageviews: number;
+  today: { pageviews: number; browsers: number };
+  pages: { page: string; pageviews: number }[];
+  daily: { day: string; pageviews: number; browsers: number }[];
+  engagement: { guestbook_entries: number; guest_photos: number; song_suggestions: number; hearts: number; tears: number; removal_requests: number };
+}
+
 /** The only door between the interface and the data. Swap the implementation in data/index.ts. */
 export interface DataAdapter {
   /** True when everything stays on this device. The interface says so to visitors. */
@@ -133,6 +142,8 @@ export interface DataAdapter {
   enter(code: string): Promise<boolean>;
 
   settings(): Promise<Settings>;
+  recordVisit(page: string): Promise<void>;
+  analytics(): Promise<Analytics | null>;
   photos(cursor?: string): Promise<Page<Photo>>;
   recentPhotos(): Promise<Photo[]>;
   photo(id: string): Promise<Photo>;
