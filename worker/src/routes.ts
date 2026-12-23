@@ -231,7 +231,9 @@ route('POST', '/api/v1/contributions', async (ctx) => {
   const v = requireVisitor(ctx);
   return idempotent(ctx, v, async () => {
     await rateLimit(ctx.env, `contrib:${v}`, 10, 600);
-    await rateLimit(ctx.env, `contrib-ip:${ctx.ipHash}`, 40, 600);
+    // Guests at the venue share one Wi-Fi address, so the per-network cap is generous;
+    // the per-visitor cap above is the real abuse limit.
+    await rateLimit(ctx.env, `contrib-ip:${ctx.ipHash}`, 600, 600);
     const len = Number(ctx.req.headers.get('content-length') || '0');
     if (len > MAX_GUEST_UPLOAD + 64 * 1024) throw new ApiError(413, 'payload_too_large', 'Upload is over 15 MB');
     const ct = ctx.req.headers.get('content-type') || '';

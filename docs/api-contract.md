@@ -471,7 +471,7 @@ All writes are recorded in the audit log with the actor (`admin:<email>` or `key
 | Guest upload | 15 MiB, one file per contribution; jpeg, png, webp, heic/heif |
 | Admin import | 60 MiB per file with R2 (30 MiB with the D1 fallback store); images above plus mp4/mov (`video/mp4`, `video/quicktime`) |
 | Memory text | 4000 chars; caption 300; display name 80; song fields 200; song story 2000; removal reason 1000 |
-| Rate limits (per visitor and per IP) | contributions 10 / 10 min; reactions 120 / min; removal requests 20 / 10 min; songs 20 / 10 min; event-code failures 20 / 10 min per IP |
+| Rate limits (per visitor and per IP) | contributions 10 / 10 min per visitor and 600 / 10 min per network; reactions 120 / min; removal requests 20 / 10 min; songs 20 / 10 min; event-code failures 150 / 10 min per network (after that, even the right code waits) |
 | Slideshow poll | 1 request / 2 s per visitor (faster gets `429`) |
 
 Text is stored as plain text: control characters removed, length enforced, HTML never interpreted.
