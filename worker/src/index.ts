@@ -2,6 +2,8 @@ import type { Ctx, Env } from './env.ts';
 import { ApiError, errorResponse, newId } from './http.ts';
 import { getSettings, keyedHash, optionalAdmin } from './core.ts';
 import { match } from './routes.ts';
+import { soundtrackPage } from './soundtrack.ts';
+import { syncYouTubePlaylist } from './youtube-playlist.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATIC_FILE = /\.(js|mjs|css|map|svg|png|jpg|jpeg|webp|ico|woff2?|ttf|txt|webmanifest|json)$/i;
@@ -107,10 +109,13 @@ async function handlePage(req: Request, env: Env, url: URL): Promise<Response> {
     const r = await holdingPage();
     return withHeaders(new Response(r.body, { status: 200, headers: r.headers }), { ...PAGE_HEADERS, 'Cache-Control': 'no-cache' });
   }
-  return withHeaders(await env.ASSETS.fetch(req), PAGE_HEADERS);
+  return soundtrackPage(withHeaders(await env.ASSETS.fetch(req), PAGE_HEADERS));
 }
 
 export default {
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(syncYouTubePlaylist(env).catch(err => console.error('YouTube playlist sync:', String(err?.message || err))));
+  },
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.hostname.startsWith('www.')) {
