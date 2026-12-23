@@ -25,3 +25,12 @@ test('Spotify metadata reads the public embed and does not invent an artist', ()
   assert.deepEqual(spotifyEmbedMetadata(html), { title: 'Test song', artist: 'Test artist' });
   assert.deepEqual(spotifyEmbedMetadata('<meta property="og:title" content="A &amp; B"><meta property="og:description" content="Artist · Song · 2020">'), { title: 'A & B', artist: 'Artist' });
 });
+
+test('reads artist from track structured data even when the embed gives only a title', () => {
+  const entity = { title: 'Example' };
+  const ld = { '@type': 'MusicRecording', name:'Example', byArtist: [{name:'Artist One'}, {name:'Artist Two'}] };
+  const html = '<script id="__NEXT_DATA__" type="application/json">' + JSON.stringify({props:{pageProps:{state:{data:{entity}}}}}) + '</script>'
+    + '<script type="application/ld+json">' + JSON.stringify(ld) + '</script>';
+  assert.deepEqual(spotifyEmbedMetadata(html), {title:'Example',artist:'Artist One, Artist Two'});
+  assert.deepEqual(spotifyEmbedMetadata('<meta property="og:title" content="Example"><meta name="description" content="Listen to Example on Spotify. Example Artist · Song · 2026">'), {title:'Example',artist:'Example Artist'});
+});

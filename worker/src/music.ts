@@ -46,17 +46,29 @@ function decode(s: string): string {
   return s.replace(/&(?:amp|quot|apos|lt|gt|#39|#x27);/g, x => ({ '&amp;': '&', '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>', '&#39;': "'", '&#x27;': "'" }[x] || x));
 }
 export function spotifyEmbedMetadata(html: string): SongMetadata {
+  const artistNames = (value: any): string | undefined => {
+    if (typeof value === 'string') return str(value);
+    const people = Array.isArray(value) ? value : value ? [value] : [];
+    return str(people.map((a: any) => typeof a === 'string' ? a : a?.name || a?.profile?.name).filter(Boolean).join(', '));
+  };
+  let result: SongMetadata = {};
   const payload = /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
   if (payload) {
     try {
       const entity = JSON.parse(payload)?.props?.pageProps?.state?.data?.entity;
       if (entity) {
-        const title = str(entity.title || entity.name);
-        const artists = entity.artists;
-        const artist = str(entity.subtitle) || (Array.isArray(artists) ? str(artists.map((a: any) => a.name).filter(Boolean).join(', ')) : undefined);
-        if (title) return { title, artist };
+        result = { title: str(entity.title || entity.name), artist: str(entity.subtitle) || artistNames(entity.artists || entity.artist) };
       }
     } catch { /* fall back to public page metadata */ }
+  }
+  // Read only a MusicRecording schema node; never mistake an album or playlist for the track.
+  for (const script of html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const item = JSON.parse(script[1]);
+      const candidates = Array.isArray(item) ? item : item?.['@graph'] || [item];
+      const track = candidates.find((x: any) => (Array.isArray(x?.['@type']) ? x['@type'] : [x?.['@type']]).includes('MusicRecording'));
+      if (track) { result.title ||= str(track.name); result.artist ||= artistNames(track.byArtist); }
+    } catch { /* optional metadata */ }
   }
   const meta = (property: string) => {
     for (const tag of html.match(/<meta\b[^>]*>/gi) || []) {
@@ -67,12 +79,19 @@ export function spotifyEmbedMetadata(html: string): SongMetadata {
     }
   };
   const title = meta('og:title');
-  const description = meta('og:description');
-  // Spotify's track page commonly identifies its artist before the Song delimiter.
-  const artist = description?.match(/^(.+?)\s*·\s*Song\s*·/i)?.[1];
-  return { title, artist: str(artist) };
+  const description = meta('og:description') || meta('description');
+  const artist = description?.match(/^Listen to .+? on Spotify\.\s*(.+?)\s*·\s*Song\b/i)?.[1]
+    || description?.match(/^(.+?)\s*·\s*Song\s*·/i)?.[1];
+  return { title: result.title || title, artist: result.artist || str(artist) };
 }
 
+async function spotifyPage(url: string): Promise<SongMetadata> {
+  try {
+    const res = await request(url);
+    if (!res.ok || Number(res.headers.get('content-length')) > 2000000) return {};
+    return spotifyEmbedMetadata((await res.text()).slice(0, 2000000));
+  } catch { return {}; }
+}
 export async function lookupSong(value: string): Promise<SongMetadata> {
   const target = musicTarget(value);
   if (!target) return {};
@@ -82,17 +101,12 @@ export async function lookupSong(value: string): Promise<SongMetadata> {
     const track = data?.results?.find((t: any) => String(t.trackId) === target.id);
     return { title: str(track?.trackName), artist: str(track?.artistName) };
   }
-  // The official Spotify oEmbed provides title; the public embed can provide artist too.
-  const [oembed, embedded] = await Promise.all([
+  // oEmbed returns a title but does not promise artist credit. Read the public
+  // track's structured metadata and the official embed in parallel.
+  const [oembed, embedded, track] = await Promise.all([
     json('https://open.spotify.com/oembed?url=' + encodeURIComponent(target.url)),
-    (async () => {
-      try {
-        if (!target.id) return {};
-        const res = await request('https://open.spotify.com/embed/track/' + target.id);
-        if (!res.ok || Number(res.headers.get('content-length')) > 2000000) return {};
-        return spotifyEmbedMetadata((await res.text()).slice(0, 2000000));
-      } catch { return {}; }
-    })(),
+    target.id ? spotifyPage('https://open.spotify.com/embed/track/' + target.id) : Promise.resolve({} as SongMetadata),
+    target.id ? spotifyPage('https://open.spotify.com/track/' + target.id) : Promise.resolve({} as SongMetadata),
   ]);
-  return { title: str(oembed?.title) || embedded.title, artist: embedded.artist };
+  return { title: str(oembed?.title) || embedded.title || track.title, artist: embedded.artist || track.artist };
 }
